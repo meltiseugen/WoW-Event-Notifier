@@ -8,7 +8,7 @@ The calendar is authoritative for each region's actual start and end times. Seas
 
 Reward details for every selection, including holidays with only temporary effects, are recorded in [holiday-rewards.md](holiday-rewards.md). The same Rewards popup used by Midnight is available from the holiday checklist and notification gift icons.
 
-Each entry stores a stable selection key, calendar IDs/name aliases, icon, recurrence, activity description, location, and an optional fixed waypoint. Tooltip descriptions are in `Holidays.lua`. The ID links below point to game-calendar records; they are not quest-completion IDs.
+Each entry stores a stable selection key, calendar IDs/name aliases, icon, recurrence, activity description, location, and an optional fixed waypoint. Tooltip descriptions are in `Data/Holidays.lua`. The ID links below point to game-calendar records; they are not quest-completion IDs.
 
 ### Major holidays
 

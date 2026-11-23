@@ -1,6 +1,6 @@
 # Midnight event rewards
 
-Researched November 23, 2026. Implemented in `RewardCatalogs.lua`; displayed by `Rewards.lua`. All fourteen existing Midnight event selections have a reward list. This covers activity collectibles and the vendors / achievements directly associated with those activities, rather than every reward from their parent zone's Renown faction. Ordinary gear upgrades, currency payouts, profession knowledge, and consumables are excluded; collectible boss gear appearances are included.
+Researched November 23, 2026. Implemented in `Data/RewardCatalogs.lua`; displayed by `UI/Rewards.lua`. All fourteen existing Midnight event selections have a reward list. This covers activity collectibles and the vendors / achievements directly associated with those activities, rather than every reward from their parent zone's Renown faction. Ordinary gear upgrades, currency payouts, profession knowledge, and consumables are excluded; collectible boss gear appearances are included.
 
 ## Coverage
 

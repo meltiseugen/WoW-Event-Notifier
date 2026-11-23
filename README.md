@@ -85,6 +85,15 @@ Offline validation uses Lua 5.1 with mocked WoW APIs. Checks cover the expanded 
 
 Timewalking's API fields were checked against Blizzard's client-generated [calendar documentation](https://github.com/Gethe/wow-ui-source/blob/live/Interface/AddOns/Blizzard_APIDocumentationGenerated/CalendarDocumentation.lua) and [realm date/time documentation](https://github.com/Gethe/wow-ui-source/blob/live/Interface/AddOns/Blizzard_APIDocumentationGenerated/DateAndTimeDocumentation.lua). Calendar tests cover active/upcoming/expired holidays, exact boundaries, asynchronous updates, a different viewed month, restricted data, and duplicate suppression.
 
+## Source layout
+
+- `Core/`: initialization, event scheduling, activity tracking and waypoints.
+- `Data/`: event definitions and reward catalogs.
+- `UI/`: options, notifications, reward windows and the minimap button.
+- `Libs/`, `Assets/` and `docs/`: bundled libraries, artwork and research.
+
+`Event-Notifier.toc` defines the load order. The root keeps the README, release script, TOC and hidden project files.
+
 ## Releases
 
 The GitHub Actions workflow follows TODO-Planner's BigWigs packager setup. Pushes to `main` and tags build an addon ZIP, available in the workflow's artifacts. Version tags also publish a GitHub release. `.pkgmeta` keeps the install folder named `Event-Notifier` and excludes tests and development tooling.

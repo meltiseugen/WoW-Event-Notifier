@@ -8,6 +8,7 @@
         "PanelTemplates_TabResize",
         "PanelTemplates_SelectTab",
         "PanelTemplates_DeselectTab",
-        "UiMapPoint"
+        "UiMapPoint",
+        "AddonCompartmentFrame"
     ]
 }

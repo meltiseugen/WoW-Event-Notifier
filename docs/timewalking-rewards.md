@@ -92,7 +92,7 @@ Sources: [12.1.7 decor preview and availability disclaimer](https://www.wowhead.
 
 ## Implementation and verification limits
 
-TimewalkingRewards.lua loads before Rewards.lua and Options.lua. The native dropdown is shown only for catalogs with expansion variants. Collection updates and bounded item-loading retries use the selected catalog, as do currency balances and vendor waypoints. Switching catalogs resets the rows and loading window; returning to other events restores their usual popup layout.
+`Data/TimewalkingRewards.lua` loads before `UI/Rewards.lua` and `UI/Options.lua`. The native dropdown is shown only for catalogs with expansion variants. Collection updates and bounded item-loading retries use the selected catalog, as do currency balances and vendor waypoints. Switching catalogs resets the rows and loading window; returning to other events restores their usual popup layout.
 
 The current calendar reader and reminder history are unchanged. The popup uses already-known, unexpired occurrence IDs rather than changing selections or requesting another calendar scan just to choose its initial expansion.
 
