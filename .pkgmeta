@@ -10,3 +10,4 @@ ignore:
   - .idea
   - Tests
   - release.ps1
+  - docs

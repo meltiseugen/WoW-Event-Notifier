@@ -1,5 +1,6 @@
 local _, addon = ...
 local window
+local LayoutRows
 
 local function Label(parent, text, x, y, template)
     local label = parent:CreateFontString(nil, "OVERLAY", template or "GameFontHighlightSmall")
@@ -19,26 +20,58 @@ local function Checkbox(parent, text, x, y)
     return button
 end
 
-local function EarlyControls(parent, event, y)
-    local early = Checkbox(parent, "Enable early reminder", 28, y - 44)
+local function TopTab(parent, text, x, y, width)
+    parent.tabPadding, parent.minTabWidth, parent.maxTabWidth = 0, width, width
+    local tab = CreateFrame("Button", nil, parent, "PanelTopTabButtonTemplate")
+    tab:SetText(text)
+    PanelTemplates_TabResize(tab, 0, width)
+    tab:SetPoint("TOPLEFT", x, y)
+    return tab
+end
+
+local function TabContent(parent)
+    local panel = CreateFrame("Frame", nil, parent)
+    local border = panel:CreateTexture(nil, "BORDER")
+    border:SetColorTexture(0.35, 0.35, 0.35)
+    border:SetHeight(1)
+    border:SetPoint("TOPLEFT")
+    border:SetPoint("TOPRIGHT")
+    return panel
+end
+
+local function SaveFocusedReminders()
+    for _, row in ipairs(window and window.rows or {}) do
+        for _, control in ipairs(row.earlyControls) do
+            if control.input:HasFocus() then control.input:ClearFocus() end
+        end
+    end
+end
+
+local function EarlyControls(parent, event, row, settings)
+    local field = event.earlyReminderDays and "days" or "minutes"
+    local Normalize = event.earlyReminderDays and addon.NormalizeEarlyDays or addon.NormalizeEarlyMinutes
+    local control = { settings = settings, field = field }
+    control.frame = CreateFrame("Frame", nil, parent)
+    control.frame:SetSize(394, 30)
+    local early = Checkbox(control.frame, "Enable early reminder", 0, 0)
     early:SetSize(24, 24)
-    early:SetHitRectInsets(0, -158, 0, 0)
+    early:SetHitRectInsets(0, -150, 0, 0)
     early.label:SetFontObject(GameFontHighlightSmall)
     early:SetScript("OnClick", function(button)
-        addon.db.earlyReminders[event.key].enabled = button:GetChecked() and true or false
+        settings.enabled = button:GetChecked() and true or false
         addon:UpdateOptions()
         addon:QueueRefresh()
     end)
-    local minutes = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
-    minutes:SetSize(40, 22)
-    minutes:SetPoint("TOPLEFT", 282, y - 45)
+    local minutes = CreateFrame("EditBox", nil, control.frame, "InputBoxTemplate")
+    minutes:SetSize(44, 22)
+    minutes:SetPoint("TOPLEFT", 182, -1)
     minutes:SetAutoFocus(false)
     minutes:SetNumeric(true)
-    minutes:SetMaxLetters(2)
+    minutes:SetMaxLetters(event.earlyReminderDays and 3 or 2)
     local function SaveMinutes(input)
-        local value = addon:NormalizeEarlyMinutes(input:GetText())
-        addon.db.earlyReminders[event.key].minutes = value
-        input:SetText(tostring(value))
+        local value = Normalize(addon, input:GetText())
+        settings[field] = value
+        input:SetText(value and tostring(value) or "")
         addon:QueueRefresh()
     end
     minutes:SetScript("OnEditFocusLost", SaveMinutes)
@@ -47,25 +80,48 @@ local function EarlyControls(parent, event, y)
         input:ClearFocus()
     end)
     minutes:SetScript("OnEscapePressed", function(input)
-        input:SetText(tostring(addon.db.earlyReminders[event.key].minutes))
+        input:SetText(settings[field] and tostring(settings[field]) or "")
         input:ClearFocus()
     end)
-    Label(parent, "min before (1-10)", 332, y - 51)
-    return early, minutes
+    Label(control.frame, event.earlyReminderDays and "days before (1-365)" or "min before (1-10)", 232, -7)
+    control.check, control.input = early, minutes
+    control.remove = CreateFrame("Button", nil, control.frame, "UIPanelButtonTemplate")
+    control.remove:SetSize(22, 22)
+    control.remove:SetPoint("TOPLEFT", 364, -1)
+    control.remove:SetText("-")
+    control.remove:SetScript("OnClick", function()
+        SaveFocusedReminders()
+        local saved = addon.db.earlyReminders[event.key].reminders
+        for index, value in ipairs(saved) do
+            if value == settings then table.remove(saved, index); break end
+        end
+        for index, value in ipairs(row.earlyControls) do
+            if value == control then table.remove(row.earlyControls, index); break end
+        end
+        control.frame:Hide()
+        LayoutRows()
+        addon:UpdateOptions()
+        addon:QueueRefresh()
+    end)
+    row.earlyControls[#row.earlyControls + 1] = control
+    return control
 end
 
 function addon:UpdateOptions()
     if not window or not window:IsShown() then return end
-    window.enabled:SetChecked(self.db.enabled)
+    if window.minimapCheck then window.minimapCheck:SetChecked(not self.db.minimap.hide) end
     for _, row in ipairs(window.rows) do
         row.check:SetChecked(self.db.selected[row.event.key])
-        if row.early then
-            local early = self.db.earlyReminders[row.event.key]
-            row.early:SetChecked(early.enabled)
-            row.early:SetEnabled(self.db.enabled and self.db.selected[row.event.key])
-            row.minutes:SetEnabled(self.db.enabled and self.db.selected[row.event.key] and early.enabled)
-            if not row.minutes:HasFocus() then row.minutes:SetText(tostring(early.minutes)) end
+        for _, control in ipairs(row.earlyControls) do
+            control.check:SetChecked(control.settings.enabled)
+            control.check:SetEnabled(self.db.selected[row.event.key])
+            control.input:SetEnabled(self.db.selected[row.event.key] and control.settings.enabled)
+            if not control.input:HasFocus() then
+                local value = control.settings[control.field]
+                control.input:SetText(value and tostring(value) or "")
+            end
         end
+        if row.addReminder then row.addReminder:SetEnabled(self.db.selected[row.event.key]) end
         local available = false
         for _, entry in pairs(self.active or {}) do
             if entry.event.key == row.event.key then
@@ -73,7 +129,8 @@ function addon:UpdateOptions()
                 break
             end
         end
-        row.status:SetText(available and "|cff66dd88Available|r" or "")
+        row.status:SetText(available and (row.event.visitReminder and "|cffffcc66Reminder|r"
+            or "|cff66dd88Available|r") or "")
     end
 end
 
@@ -88,7 +145,7 @@ function addon:ToggleOptions()
     end
 
     window = CreateFrame("Frame", "EventNotifierOptions", UIParent, "BasicFrameTemplateWithInset")
-    window:SetSize(480, 550)
+    window:SetSize(480, 518)
     window:SetPoint("CENTER")
     window:SetClampedToScreen(true)
     window:SetMovable(true)
@@ -96,61 +153,112 @@ function addon:ToggleOptions()
     window:RegisterForDrag("LeftButton")
     window:SetScript("OnDragStart", window.StartMoving)
     window:SetScript("OnDragStop", window.StopMovingOrSizing)
-    window:SetFrameStrata("DIALOG")
+    -- Keep every main-window control below the Rewards dialog.
+    window:SetFrameStrata("HIGH")
     window.TitleText:SetText("Event Notifier")
     table.insert(UISpecialFrames, "EventNotifierOptions")
 
-    window.enabled = Checkbox(window, "Enable text alerts", 14, -34)
-    window.enabled:SetScript("OnClick", function(button)
-        self.db.enabled = button:GetChecked() and true or false
-        self:UpdateOptions()
-        self:QueueRefresh()
-    end)
-
+    local content = TabContent(window)
+    content:SetPoint("TOPLEFT", 12, -69)
+    content:SetPoint("BOTTOMRIGHT", -12, 76)
     window.panels, window.tabs, window.rows = {}, {}, {}
+    window:SetScript("OnHide", SaveFocusedReminders)
     local categories = {
         { key = "expansions", name = "Expansions" },
         { key = "holidays", name = "Holidays" },
         { key = "general", name = "General" },
+        { key = "settings", name = "Settings" },
     }
     local function SelectTab(key)
-        for _, row in ipairs(window.rows) do
-            if row.minutes and row.minutes:HasFocus() then row.minutes:ClearFocus() end
-        end
+        SaveFocusedReminders()
         window.selectedTab = key
         for category, panel in pairs(window.panels) do
             panel:SetShown(category == key)
-            window.tabs[category]:SetEnabled(category ~= key)
+            if category == key then
+                PanelTemplates_SelectTab(window.tabs[category])
+            else
+                PanelTemplates_DeselectTab(window.tabs[category])
+            end
         end
         self:UpdateOptions()
     end
     for index, category in ipairs(categories) do
         local panel = CreateFrame("Frame", nil, window)
-        panel:SetPoint("TOPLEFT", 16, -112)
+        panel:SetPoint("TOPLEFT", 16, -80)
         panel:SetSize(448, 350)
         window.panels[category.key] = panel
-        local tab = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
-        tab:SetSize(140, 26)
-        tab:SetPoint("TOPLEFT", 20 + (index - 1) * 146, -78)
-        tab:SetText(category.name)
+        local tab = TopTab(window, category.name, 20 + (index - 1) * 110, -40, 106)
         tab:SetScript("OnClick", function() SelectTab(category.key) end)
         window.tabs[category.key] = tab
     end
 
-    local midnightTab = CreateFrame("Button", nil, window.panels.expansions, "UIPanelButtonTemplate")
-    midnightTab:SetSize(110, 24)
-    midnightTab:SetPoint("TOPLEFT", 4, -4)
-    midnightTab:SetText("Midnight")
-    midnightTab:SetEnabled(false)
-    local midnight = CreateFrame("Frame", nil, window.panels.expansions)
+    local midnightTab = TopTab(window.panels.expansions, "Midnight", 4, -8, 110)
+    PanelTemplates_SelectTab(midnightTab)
+    local midnight = TabContent(window.panels.expansions)
     midnight:SetPoint("TOPLEFT", 0, -40)
     midnight:SetSize(448, 310)
 
-    local positions = { midnight = 0, general = -12 }
+    local scroll = CreateFrame("ScrollFrame", nil, midnight, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 0, -2)
+    scroll:SetPoint("BOTTOMRIGHT", -26, 0)
+    local checklist = CreateFrame("Frame", nil, scroll)
+    checklist:SetSize(422, 310)
+    scroll:SetScrollChild(checklist)
+
+    local holidayGroups = {
+        { key = "major", name = "Major", group = "Major holidays" },
+        { key = "minor", name = "Minor", group = "Minor holidays" },
+        { key = "recurring", name = "Recurring", group = "Recurring celebrations" },
+        { key = "micro", name = "Micro-holidays", group = "Micro-holidays" },
+    }
+    window.holidayTabs, window.holidayPanels = {}, {}
+    local holidayChecklists, holidayPositions = {}, {}
+    local function SelectHolidayTab(key)
+        SaveFocusedReminders()
+        window.selectedHolidayTab = key
+        for group, panel in pairs(window.holidayPanels) do
+            panel:SetShown(group == key)
+            if group == key then
+                PanelTemplates_SelectTab(window.holidayTabs[group])
+            else
+                PanelTemplates_DeselectTab(window.holidayTabs[group])
+            end
+        end
+        self:UpdateOptions()
+    end
+    for index, group in ipairs(holidayGroups) do
+        local tab = TopTab(window.panels.holidays, group.name, 4 + (index - 1) * 110, -8, 106)
+        tab:SetScript("OnClick", function() SelectHolidayTab(group.key) end)
+        window.holidayTabs[group.key] = tab
+        local panel = TabContent(window.panels.holidays)
+        panel:SetPoint("TOPLEFT", 0, -40)
+        panel:SetSize(448, 310)
+        window.holidayPanels[group.key] = panel
+        local groupScroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+        groupScroll:SetPoint("TOPLEFT", 0, -2)
+        groupScroll:SetPoint("BOTTOMRIGHT", -26, 0)
+        local groupChecklist = CreateFrame("Frame", nil, groupScroll)
+        groupChecklist:SetSize(422, 310)
+        groupScroll:SetScrollChild(groupChecklist)
+        holidayChecklists[group.group], holidayPositions[group.group] = groupChecklist, -8
+    end
+
+    local positions = { midnight = -8, general = -12 }
+    local previousGroup
     for _, event in ipairs(self.events) do
         local category = event.category or "midnight"
-        local parent = category == "general" and window.panels.general or midnight
-        local y = positions[category]
+        local parent = category == "general" and window.panels.general
+            or category == "holidays" and holidayChecklists[event.holidayGroup] or checklist
+        local y = category == "holidays" and holidayPositions[event.holidayGroup] or positions[category]
+        local heading
+        if category == "midnight" then
+            local group = event.reminder and "Weekly and on-demand activities" or "Recurring world events"
+            if group ~= previousGroup then
+                heading = Label(parent, group, 4, y - 4, "GameFontNormal")
+                y = y - 28
+                previousGroup = group
+            end
+        end
         local check = Checkbox(parent, event.name, 0, y)
         check:SetScript("OnClick", function(button)
             self.db.selected[event.key] = button:GetChecked() and true or false
@@ -161,46 +269,116 @@ function addon:ToggleOptions()
             GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
             GameTooltip:SetText(event.name)
             GameTooltip:AddLine(event.description, 1, 1, 1, true)
+            if event.location then GameTooltip:AddLine("Where: " .. event.location, 1, 0.82, 0, true) end
+            if event.recurrence then GameTooltip:AddLine(event.recurrence .. ". Exact times follow the calendar.", 0.8, 0.8, 0.8, true) end
             GameTooltip:Show()
         end)
         check:SetScript("OnLeave", function() GameTooltip:Hide() end)
         local status = Label(parent, "", 352, y - 10)
         local note = Label(parent, event.timing, 34, y - 30)
-        note:SetWidth(404)
+        note:SetWidth(category == "midnight" and 380 or 404)
         note:SetTextColor(0.65, 0.65, 0.65)
-        local row = { event = event, check = check, status = status }
-        if event.earlyReminder then
-            row.early, row.minutes = EarlyControls(parent, event, y)
+        local row = { event = event, check = check, status = status, note = note,
+            parent = parent, heading = heading, earlyControls = {} }
+        if self:HasEventRewards(event.key) then
+            check:SetHitRectInsets(0, -270, 0, 0)
+            note:SetWidth(264)
+            note:SetWordWrap(false)
+            note:SetMaxLines(1)
+            row.rewards = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+            row.rewards:SetSize(80, 22)
+            row.rewards:SetPoint("TOPLEFT", 330, y - 4)
+            row.rewards:SetText("Rewards")
+            row.rewards:SetScript("OnClick", function() self:ShowEventRewards(event.key) end)
+        end
+        if event.earlyReminder or event.earlyReminderDays then
+            local settings = self.db.earlyReminders[event.key]
+            for _, saved in ipairs(settings.reminders) do EarlyControls(parent, event, row, saved) end
+            check:SetHitRectInsets(0, -240, 0, 0)
+            row.addReminder = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+            row.addReminder:SetSize(22, 22)
+            row.addReminder:SetText("+")
+            row.addReminder:SetScript("OnClick", function()
+                if not self.db.selected[event.key] then return end
+                SaveFocusedReminders()
+                local saved = { enabled = true }
+                settings.reminders[#settings.reminders + 1] = saved
+                local control = EarlyControls(parent, event, row, saved)
+                LayoutRows()
+                self:UpdateOptions()
+                control.input:SetFocus()
+                self:QueueRefresh()
+            end)
+            row.addReminder:SetScript("OnEnter", function(button)
+                GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+                GameTooltip:SetText("Add an early reminder")
+                GameTooltip:AddLine(event.earlyReminderDays
+                    and "Remind each day from this many days before the holiday through its start date. Overlapping windows give one alert per day."
+                    or "Add another reminder 1-10 minutes before this event starts.", 1, 1, 1, true)
+                GameTooltip:Show()
+            end)
+            row.addReminder:SetScript("OnLeave", function() GameTooltip:Hide() end)
         end
         window.rows[#window.rows + 1] = row
-        positions[category] = y - (event.earlyReminder and 80 or 44)
+        if category == "holidays" then
+            holidayPositions[event.holidayGroup] = y - (44 + 32 * #row.earlyControls + 4)
+        else
+            positions[category] = y - (#row.earlyControls > 0 and (48 + 32 * #row.earlyControls) or 44)
+        end
     end
+    LayoutRows = function()
+        local offsets = {}
+        for _, row in ipairs(window.rows) do
+            local y = offsets[row.parent] or (row.event.category == "general" and -12 or -8)
+            local function Place(widget, x, offset)
+                if not widget then return end
+                widget:ClearAllPoints()
+                widget:SetPoint("TOPLEFT", x, y + offset)
+            end
+            if row.heading then Place(row.heading, 4, -4); y = y - 28 end
+            Place(row.check, 0, 0); Place(row.note, 34, -30)
+            Place(row.status, row.rewards and 306 or 352, row.rewards and -30 or -10)
+            Place(row.rewards, 330, -4); Place(row.addReminder, 306, -4)
+            for index, control in ipairs(row.earlyControls) do Place(control.frame, 28, -44 - (index - 1) * 32) end
+            offsets[row.parent] = y - (#row.earlyControls > 0 and (48 + 32 * #row.earlyControls) or 44)
+        end
+        checklist:SetHeight(math.max(310, -(offsets[checklist] or 0) + 8))
+        for _, groupChecklist in pairs(holidayChecklists) do
+            groupChecklist:SetHeight(math.max(310, -(offsets[groupChecklist] or 0) + 8))
+        end
+    end
+    LayoutRows()
+    SelectHolidayTab("major")
 
-    Label(window.panels.general, "Notification position", 4, -92, "GameFontNormal")
-    local move = CreateFrame("Button", nil, window.panels.general, "UIPanelButtonTemplate")
+    Label(window.panels.settings, "Notification position", 4, -12, "GameFontNormal")
+    local move = CreateFrame("Button", nil, window.panels.settings, "UIPanelButtonTemplate")
     move:SetSize(160, 26)
-    move:SetPoint("TOPLEFT", 4, -116)
+    move:SetPoint("TOPLEFT", 4, -36)
     move:SetText("Move Notifications")
     move:SetScript("OnClick", function() self:ToggleNotificationMove() end)
-    local resetPosition = CreateFrame("Button", nil, window.panels.general, "UIPanelButtonTemplate")
+    local resetPosition = CreateFrame("Button", nil, window.panels.settings, "UIPanelButtonTemplate")
     resetPosition:SetSize(130, 26)
     resetPosition:SetPoint("LEFT", move, "RIGHT", 10, 0)
     resetPosition:SetText("Reset Position")
     resetPosition:SetScript("OnClick", function() self:ResetNotificationPosition() end)
-    local positionHint = Label(window.panels.general, "Drag the preview window, then click Done. Your position is saved.", 4, -154)
+    local positionHint = Label(window.panels.settings, "Drag the preview window, then click Done. Your position is saved.", 4, -74)
     positionHint:SetWidth(420)
 
-    local test = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
-    test:SetSize(120, 26)
-    test:SetPoint("BOTTOMLEFT", 20, 20)
-    test:SetText("Test Alert")
-    test:SetScript("OnClick", function() self:TestAlert() end)
-    local refresh = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
-    refresh:SetSize(100, 26)
-    refresh:SetPoint("LEFT", test, "RIGHT", 10, 0)
-    refresh:SetText("Refresh")
-    refresh:SetScript("OnClick", function() self:QueueRefresh(true) end)
-    Label(window, "Selections save automatically. Press Enter to save minutes.", 20, -478)
+    Label(window.panels.settings, "Test notifications", 4, -116, "GameFontNormal")
+    local test = CreateFrame("Button", nil, window.panels.settings, "UIPanelButtonTemplate")
+    test:SetSize(200, 26)
+    test:SetPoint("TOPLEFT", 4, -140)
+    test:SetText("Test All")
+    test:SetScript("OnClick", function() self:TestAlert("all") end)
+    Label(window.panels.settings, "Samples work even when their event is not selected.", 4, -182)
+
+    Label(window.panels.settings, "Minimap button", 4, -224, "GameFontNormal")
+    window.minimapCheck = Checkbox(window.panels.settings, "Show minimap button", 0, -244)
+    window.minimapCheck:SetScript("OnClick", function(button)
+        self:SetMinimapButtonShown(button:GetChecked() and true or false)
+    end)
+    Label(window.panels.settings, "Click the minimap button to open this window.", 4, -286)
+
     SelectTab("expansions")
     self:QueueRefresh(true)
 end

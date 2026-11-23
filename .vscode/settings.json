@@ -4,6 +4,10 @@
         "SlashCmdList",
         "DEFAULT_CHAT_FRAME",
         "UIErrorsFrame",
-        "UISpecialFrames"
+        "UISpecialFrames",
+        "PanelTemplates_TabResize",
+        "PanelTemplates_SelectTab",
+        "PanelTemplates_DeselectTab",
+        "UiMapPoint"
     ]
 }
