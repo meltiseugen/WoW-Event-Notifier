@@ -1,5 +1,5 @@
 local _, addon = ...
-local WIDTH, HEIGHT, GAP, LIMIT, LIFETIME = 300, 84, 8, 4, 8
+local WIDTH, HEIGHT, GAP, LIMIT = 300, 84, 8, 4
 local FADE_SPACING = 2
 local SECTION_HEIGHT, COLUMN_GAP = 24, 16
 local DISPLAY_HEIGHT = LIMIT * HEIGHT + (LIMIT - 1) * GAP + SECTION_HEIGHT + 64
@@ -280,7 +280,7 @@ FillCards = function()
                     counts[category] = (counts[category] or 0) + 1
                     sequence = sequence + 1
                     card.sequence = sequence
-                    card.remaining, card.textElapsed = LIFETIME, 0
+                    card.remaining, card.textElapsed = addon.db.notificationDuration, 0
                     card.icon:SetTexture(card.info.icon or "Interface\\Icons\\INV_Misc_PocketWatch_01")
                     RefreshText(card)
                     break
@@ -397,6 +397,14 @@ end
 
 function addon:ShowNotification(info)
     EnsureHolder()
+    if info.redundant then
+        for _, card in ipairs(cards) do
+            if card.info and card.info.eventKey == info.eventKey then return end
+        end
+        for _, queued in ipairs(pending) do
+            if queued.eventKey == info.eventKey then return end
+        end
+    end
     local copy = {}
     for key, value in pairs(info) do copy[key] = value end
     copy.title, copy.created = copy.title or "Event Notifier", GetServerTime()

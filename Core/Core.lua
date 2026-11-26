@@ -11,6 +11,13 @@ local nextRead = 0
 local worldEntered = false
 local reminderDay
 local manualReplay
+local nextRedundantReminder
+
+function addon:ResetRedundantReminderTimer()
+    nextRedundantReminder = self.db.redundantReminders and
+        (GetServerTime() + self.db.redundantInterval * 60) or nil
+    self:QueueRefresh()
+end
 
 local function ShowInitialSetup()
     if ready and worldEntered and addon.db.showSetup and not InCombatLockdown() then
@@ -98,9 +105,17 @@ function addon:Refresh()
     -- Keep the session's login day: staying online past midnight must not
     -- produce another all-day reminder. The next login can remind again.
     reminderDay = reminderDay or today
+    if self.db.redundantReminders and not nextRedundantReminder then
+        nextRedundantReminder = now + self.db.redundantInterval * 60
+    elseif not self.db.redundantReminders then
+        nextRedundantReminder = nil
+    end
+    local repeatDaily = nextRedundantReminder and now >= nextRedundantReminder
+    if repeatDaily then nextRedundantReminder = now + self.db.redundantInterval * 60 end
     ReadSchedule(now)
     local active, hasSchedule = {}, {}
     local nextChange = nextRead > now and nextRead or (now + 6 * 3600)
+    if nextRedundantReminder then nextChange = math.min(nextChange, nextRedundantReminder) end
 
     local function ConsiderEarly(event, id, poi, startTime, endTime, occurrenceKey, mapID)
         if not event.earlyReminder then return end
@@ -269,7 +284,7 @@ function addon:Refresh()
     self:ReadActivityVignettes(active)
 
     local calendar, calendarChange, upcomingCalendar = self:GetCalendarActivities(now)
-    self:NotifyUpcomingHolidays(now, upcomingCalendar, calendar)
+    self:NotifyUpcomingHolidays(now, upcomingCalendar, calendar, repeatDaily)
     for key, entry in pairs(calendar) do active[key] = entry end
     if calendarChange then
         nextChange = math.min(nextChange, calendarChange)
@@ -282,7 +297,7 @@ function addon:Refresh()
     end
 
     self.active = active
-    local activeKeys = {}
+    local activeKeys, repeatedKeys = {}, {}
     for id, entry in pairs(active) do
         local daily = entry.event.reminder == "daily"
         local weekly = entry.event.reminder == "weekly"
@@ -316,13 +331,16 @@ function addon:Refresh()
             alreadySeen = true
         end
         local replay = manualReplay and not manualReplay.shown[replayKey]
-        if not alreadySeen or replay then
+        local redundant = repeatDaily and (daily or entry.event.dailyUntilCompleted)
+            and not repeatedKeys[entry.event.key]
+        if not alreadySeen or replay or redundant then
+            if redundant then repeatedKeys[entry.event.key] = true end
             if entry.message then
                 self:Notify(entry.message, { title = entry.title or entry.event.name, icon = entry.icon or entry.event.icon,
                     startTime = entry.startTime, endTime = entry.endTime,
                     group = allDay and "daily" or "recurring", eventKey = entry.event.key,
                     areaPoiID = entry.areaPoiID, mapID = entry.mapID, reminder = entry.event.reminder,
-                    calendar = entry.calendar,
+                    calendar = entry.calendar, redundant = redundant and alreadySeen and not replay,
                     completedReminder = entry.completed,
                     statusText = entry.visitReminder and (entry.completed and "Completed this week"
                         or entry.event.dailyUntilCompleted and "Weekly quest not completed"
@@ -340,7 +358,7 @@ function addon:Refresh()
                     group = allDay and "daily" or "recurring", eventKey = entry.event.key,
                     areaPoiID = entry.areaPoiID, mapID = entry.mapID, questID = entry.questID,
                     vignetteGUID = entry.vignetteGUID, objectivePhase = entry.objectivePhase,
-                    reminder = entry.event.reminder,
+                    reminder = entry.event.reminder, redundant = redundant and alreadySeen and not replay,
                 })
             end
             if manualReplay then manualReplay.shown[replayKey] = true end
@@ -433,6 +451,9 @@ frame:SetScript("OnEvent", function(_, event, name)
             or type(EventNotifierDB.selected) ~= "table"
         EventNotifierDB = type(EventNotifierDB) == "table" and EventNotifierDB or {}
         addon.db = EventNotifierDB
+        addon.db.redundantReminders = addon.db.redundantReminders == true
+        addon.db.redundantInterval = math.max(1, math.min(1440, math.floor(tonumber(addon.db.redundantInterval) or 30)))
+        addon.db.notificationDuration = math.max(1, math.min(300, math.floor(tonumber(addon.db.notificationDuration) or 8)))
         addon.db.selected = type(addon.db.selected) == "table" and addon.db.selected or {}
         addon.db.notified = type(addon.db.notified) == "table" and addon.db.notified or {}
         addon.db.live = type(addon.db.live) == "table" and addon.db.live or {}

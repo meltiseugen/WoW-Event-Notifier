@@ -40,6 +40,9 @@ local function TabContent(parent)
 end
 
 local function SaveFocusedReminders()
+    for _, input in ipairs(window and window.settingInputs or {}) do
+        if input:HasFocus() then input:ClearFocus() end
+    end
     for _, row in ipairs(window and window.rows or {}) do
         for _, control in ipairs(row.earlyControls) do
             if control.input:HasFocus() then control.input:ClearFocus() end
@@ -110,6 +113,13 @@ end
 function addon:UpdateOptions()
     if not window or not window:IsShown() then return end
     if window.minimapCheck then window.minimapCheck:SetChecked(not self.db.minimap.hide) end
+    if window.redundantCheck then
+        window.redundantCheck:SetChecked(self.db.redundantReminders)
+        window.intervalInput:SetEnabled(self.db.redundantReminders)
+        for _, input in ipairs(window.settingInputs) do
+            if not input:HasFocus() then input:SetText(tostring(self.db[input.settingKey])) end
+        end
+    end
     for _, row in ipairs(window.rows) do
         row.check:SetChecked(self.db.selected[row.event.key])
         for _, control in ipairs(row.earlyControls) do
@@ -364,20 +374,56 @@ function addon:ToggleOptions()
     local positionHint = Label(window.panels.settings, "Drag the preview window, then click Done. Your position is saved.", 4, -74)
     positionHint:SetWidth(420)
 
-    Label(window.panels.settings, "Test notifications", 4, -116, "GameFontNormal")
+    Label(window.panels.settings, "Reminders and display", 4, -100, "GameFontNormal")
+    window.redundantCheck = Checkbox(window.panels.settings, "Enable redundant reminders", 0, -120)
+    window.redundantCheck:SetScript("OnClick", function(button)
+        self.db.redundantReminders = button:GetChecked() and true or false
+        self:ResetRedundantReminderTimer()
+        self:UpdateOptions()
+    end)
+    window.settingInputs = {}
+    local function NumberSetting(key, x, y, maximum, changed)
+        local input = CreateFrame("EditBox", nil, window.panels.settings, "InputBoxTemplate")
+        input:SetSize(48, 22)
+        input:SetPoint("TOPLEFT", x, y)
+        input:SetAutoFocus(false)
+        input:SetNumeric(true)
+        input:SetMaxLetters(4)
+        input.settingKey = key
+        local function Save(box)
+            local value = tonumber(box:GetText()) or self.db[key]
+            self.db[key] = math.max(1, math.min(maximum, math.floor(value)))
+            box:SetText(tostring(self.db[key]))
+            if changed then changed() end
+        end
+        input:SetScript("OnEditFocusLost", Save)
+        input:SetScript("OnEnterPressed", function(box) box:ClearFocus() end)
+        input:SetScript("OnEscapePressed", function(box)
+            box:SetText(tostring(self.db[key])); box:ClearFocus()
+        end)
+        window.settingInputs[#window.settingInputs + 1] = input
+        return input
+    end
+    window.intervalInput = NumberSetting("redundantInterval", 16, -156, 1440, function()
+        self:ResetRedundantReminderTimer()
+    end)
+    Label(window.panels.settings, "minutes between reminders (1–1440)", 76, -162)
+    NumberSetting("notificationDuration", 16, -188, 300)
+    Label(window.panels.settings, "seconds to display alerts (1–300)", 76, -194)
+
+    Label(window.panels.settings, "Test notifications", 4, -224, "GameFontNormal")
     local test = CreateFrame("Button", nil, window.panels.settings, "UIPanelButtonTemplate")
     test:SetSize(200, 26)
-    test:SetPoint("TOPLEFT", 4, -140)
+    test:SetPoint("TOPLEFT", 4, -246)
     test:SetText("Test All")
     test:SetScript("OnClick", function() self:TestAlert("all") end)
-    Label(window.panels.settings, "Samples work even when their event is not selected.", 4, -182)
+    Label(window.panels.settings, "Samples work even when their event is not selected.", 214, -253)
 
-    Label(window.panels.settings, "Minimap button", 4, -224, "GameFontNormal")
-    window.minimapCheck = Checkbox(window.panels.settings, "Show minimap button", 0, -244)
+    Label(window.panels.settings, "Minimap button", 4, -286, "GameFontNormal")
+    window.minimapCheck = Checkbox(window.panels.settings, "Show minimap button", 0, -306)
     window.minimapCheck:SetScript("OnClick", function(button)
         self:SetMinimapButtonShown(button:GetChecked() and true or false)
     end)
-    Label(window.panels.settings, "Click the minimap button to open this window.", 4, -286)
 
     SelectTab("expansions")
     self:QueueRefresh(true)

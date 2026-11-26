@@ -9,10 +9,17 @@ function addon:InitializeMinimapButton()
         type = "launcher",
         label = "Event Notifier",
         icon = "Interface\\Icons\\INV_Misc_PocketWatch_01",
-        OnClick = function() addon:ShowOptions() end,
+        OnClick = function(_, button)
+            if button == "LeftButton" then
+                addon:ShowOptions()
+            elseif button == "RightButton" then
+                addon:ShowActiveEvents()
+            end
+        end,
         OnTooltipShow = function(tooltip)
             tooltip:AddLine("Event Notifier")
-            tooltip:AddLine("Click to open the event selection window.", 1, 1, 1)
+            tooltip:AddLine("Left-click to open the event selection window.", 1, 1, 1)
+            tooltip:AddLine("Right-click to show active event notifications.", 1, 1, 1)
             tooltip:AddLine("Drag to move around the minimap.", 0.7, 0.7, 0.7)
         end,
     })

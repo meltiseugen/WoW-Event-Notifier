@@ -202,25 +202,29 @@ function addon:GetCalendarActivities(now)
     return active, nextChange, upcoming
 end
 
-function addon:NotifyUpcomingHolidays(now, upcoming, active)
+function addon:NotifyUpcomingHolidays(now, upcoming, active, repeatDaily)
     local today = self:GetReminderDay()
     if not today then return end
+    local repeated = {}
     for _, entry in ipairs(upcoming or {}) do
         local event = entry.event
         local lead = event.earlyReminderDays and self:GetEarlyReminderValues(event)[1]
         if lead and self.db.selected[event.key] and not active[event.key]
             and entry.startTime > now and entry.daysUntil >= 0 and entry.daysUntil <= lead then
             local saved = self.db.calendarEarlyNotified[event.key]
-            if not (entry.daysUntil == 0 and self.db.dailyNotified[event.key] == today)
-                and (not saved or saved.day ~= today or saved.occurrence ~= entry.occurrenceKey) then
+            if not repeated[event.key]
+                and (repeatDaily or not (entry.daysUntil == 0 and self.db.dailyNotified[event.key] == today))
+                and (repeatDaily or not saved or saved.day ~= today or saved.occurrence ~= entry.occurrenceKey) then
                 local when = entry.daysUntil == 0 and "today"
                     or ("in " .. entry.daysUntil .. (entry.daysUntil == 1 and " day" or " days"))
                 self:Notify(entry.title .. " starts " .. when .. ".", {
                     title = entry.title, icon = entry.icon or event.icon, eventKey = event.key,
                     startTime = entry.startTime, endTime = entry.endTime, upcoming = true,
                     group = "daily", reminder = "daily", calendar = true,
+                    redundant = repeatDaily and saved and saved.day == today and saved.occurrence == entry.occurrenceKey,
                 })
                 self.db.calendarEarlyNotified[event.key] = { day = today, occurrence = entry.occurrenceKey }
+                repeated[event.key] = true
                 -- The start-day advance notice is that day's holiday reminder.
                 if entry.daysUntil == 0 then self.db.dailyNotified[event.key] = today end
             end
