@@ -98,7 +98,7 @@ Timewalking's API fields were checked against Blizzard's client-generated [calen
 
 ## Releases
 
-The GitHub Actions workflow follows TODO-Planner's BigWigs packager setup. Pushes to `main` and tags build an addon ZIP, available in the workflow's artifacts. Version tags also publish a GitHub release. `.pkgmeta` keeps the install folder named `Event-Notifier` and excludes tests and development tooling.
+The GitHub Actions workflow follows TODO-Planner's BigWigs packager setup. Pushes to `main` and tags build an addon ZIP. `.pkgmeta` keeps the install folder named `Event-Notifier` and excludes tests and development tooling.
 
 Commit the addon files first and start with a clean working tree. Then run:
 
@@ -109,4 +109,4 @@ Commit the addon files first and start with a clean working tree. Then run:
 
 The script bumps `Event-Notifier.toc`, commits the version change, creates an annotated `vX.Y.Z` tag, and pushes the branch and tag to `origin`. `-m` / `-M` are shortcuts for minor / major. With no argument it prompts for the bump type. Releases from `main` use the same workflow as TODO-Planner.
 
-For CurseForge publishing, set the repository Actions variable `CURSEFORGE_PROJECT_ID` to **Event Notifier's** project ID and add the Actions secret `CURSEFORGE_KEY` with your API token. Until configured, the workflow builds ZIPs and publishes tagged GitHub releases without uploading to CurseForge. The workflow uses GitHub's built-in token for GitHub releases.
+For CurseForge publishing, add the Actions secret `CURSEFORGE_KEY` with your API token. The workflow uses Event Notifier's CurseForge project ID, `1801008`. Without the secret, it builds ZIPs without uploading to CurseForge.
