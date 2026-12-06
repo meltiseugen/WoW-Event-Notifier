@@ -2,7 +2,7 @@
 ## Title: Event Notifier
 ## Notes: Midnight events, holidays, and Timewalking banners with waypoints. Open with /en.
 ## Author: Eugen
-## Version: 1.1.0
+## Version: 1.2.0
 ## SavedVariables: EventNotifierDB
 
 Libs\LibStub\LibStub.lua
