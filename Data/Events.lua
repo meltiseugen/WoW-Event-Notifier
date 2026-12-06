@@ -10,16 +10,6 @@ addon.events = {
         patterns = { "voidassault", "voidstrike", "voidincursion" },
     },
     {
-        key = "aqirInvasions",
-        icon = "Interface\\Icons\\Achievement_Zone_Silithus_01",
-        earlyReminder = true,
-        name = "Aqir Invasions",
-        timing = "Hourly, at the start of the hour",
-        description = "Hourly invasions in Eversong Woods or Zul'Aman.",
-        poiIDs = { 8812, 8813, 9026, 9027, 9045 },
-        patterns = { "aqirinvasion", "aqirmonstrosity" },
-    },
-    {
         key = "stormarionAssault",
         icon = "Interface\\Icons\\Spell_Shadow_Shadowfury",
         earlyReminder = true,
@@ -138,10 +128,20 @@ addon.timewalkingEvent = {
     description = "Notify when a Timewalking dungeon event is active on the calendar. Rewards lists expansion vendors, collectibles, reputation bonuses and weekly benefits.",
     patterns = {},
 }
+for _, event in ipairs(addon.legacyEvents) do table.insert(addon.events, event) end
 table.insert(addon.events, addon.timewalkingEvent)
 for _, event in ipairs(addon.holidayEvents) do table.insert(addon.events, event) end
 
+local eventCompletionQuests = { abundance = { 89507 }, stormarionAssault = { 90962 }, curseSurges = { 96995 } }
+for _, event in ipairs(addon.events) do
+    if eventCompletionQuests[event.key] then event.completionQuests = eventCompletionQuests[event.key] end
+end
+
 addon.mapIDs = { 2395, 2437, 2405, 2413, 2512, 2509 }
+for _, mapID in ipairs({ 2022, 2023, 2024, 2025, 2085, 2133, 2200, 2248, 2215, 2346,
+    1978, 619, 875, 876, 862, 863, 864, 895, 896, 942, 1527, 1530, 1543, 1355 }) do
+    table.insert(addon.mapIDs, mapID)
+end
 addon.eventsByKey = {}
 
 function addon:NormalizeEarlyMinutes(value)
@@ -210,19 +210,6 @@ function addon:GetWindow(event, info, now)
     local startTime, endTime = info.startTime, info.endTime
     if not startTime or not endTime or endTime <= now or endTime <= startTime then
         return nil
-    end
-
-    -- Some Aqir scheduler entries describe the weekly zone rotation, rather
-    -- than its ten-minute objective phase. The boss's live timer is read separately.
-    if event.key == "aqirInvasions" and endTime - startTime > 3600 then
-        local hour = now - now % 3600
-        if now < startTime then
-            hour = startTime - startTime % 3600
-        end
-        if hour + 600 <= now or hour < startTime then
-            hour = hour + 3600
-        end
-        startTime, endTime = hour, math.min(hour + 600, endTime)
     end
 
     if endTime <= startTime then

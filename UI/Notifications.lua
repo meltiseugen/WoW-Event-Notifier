@@ -186,6 +186,8 @@ end
 local function Position()
     holder:ClearAllPoints()
     local screenWidth, screenHeight = UIParent:GetWidth(), UIParent:GetHeight()
+    local scale = holder:GetScale()
+    local fullWidth = FULL_WIDTH * scale
     local saved = addon.db.notificationPosition
     local centerX, topY
     if type(saved) == "table" and type(saved.x) == "number" and type(saved.y) == "number"
@@ -194,24 +196,25 @@ local function Position()
             centerX = math.max(0, math.min(1, saved.centerX)) * screenWidth
         else
             -- Older saves identify the full drag preview's left edge.
-            centerX = math.max(0, math.min(1, saved.x)) * screenWidth + FULL_WIDTH / 2
+            centerX = math.max(0, math.min(1, saved.x)) * screenWidth + fullWidth / 2
         end
         topY = math.max(0, math.min(1, saved.y)) * screenHeight
     else
         -- Keep the full preview's default placement, centering smaller sets inside it.
-        centerX, topY = screenWidth - 35 - FULL_WIDTH / 2, screenHeight - 150
+        centerX, topY = screenWidth - 35 - fullWidth / 2, screenHeight - 150
     end
-    local halfWidth = math.min(FULL_WIDTH, screenWidth) / 2
+    local halfWidth = math.min(fullWidth, screenWidth) / 2
     centerX = math.max(halfWidth, math.min(screenWidth - halfWidth, centerX))
-    holder:SetPoint("TOP", UIParent, "BOTTOMLEFT", centerX, topY)
+    holder:SetPoint("TOP", UIParent, "BOTTOMLEFT", centerX / scale, topY / scale)
 end
 
 local function SavePosition()
     local x, y = holder:GetLeft(), holder:GetTop()
     if x and y then
+        local scale = holder:GetScale()
         addon.db.notificationPosition = {
-            x = x / UIParent:GetWidth(), y = y / UIParent:GetHeight(),
-            centerX = (x + holder:GetWidth() / 2) / UIParent:GetWidth(),
+            x = x * scale / UIParent:GetWidth(), y = y * scale / UIParent:GetHeight(),
+            centerX = (x + holder:GetWidth() / 2) * scale / UIParent:GetWidth(),
         }
     end
 end
@@ -342,6 +345,7 @@ end
 local function EnsureHolder()
     if holder then return end
     holder = CreateFrame("Frame", "EventNotifierNotificationAnchor", UIParent, "BackdropTemplate")
+    holder:SetScale(addon.db.notificationScale / 100)
     holder:SetSize(WIDTH + 20, DISPLAY_HEIGHT)
     holder:SetFrameStrata("DIALOG")
     holder:SetClampedToScreen(true)
@@ -393,6 +397,12 @@ local function EnsureHolder()
     header:Hide(); done:Hide(); reset:Hide()
     Position()
     holder:Hide()
+end
+
+function addon:UpdateNotificationScale()
+    if not holder then return end
+    holder:SetScale(self.db.notificationScale / 100)
+    Position()
 end
 
 function addon:ShowNotification(info)

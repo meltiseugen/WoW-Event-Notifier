@@ -1,6 +1,15 @@
 local _, addon = ...
 local window
 local LayoutRows
+local RebuildReminders
+
+local function EditableReminders(row)
+    local settings = addon:GetOptionEntry("earlyReminders", row.event.key, true)
+    for index, control in ipairs(row.earlyControls) do
+        control.settings = settings.reminders[index]
+    end
+    return settings
+end
 
 local function Label(parent, text, x, y, template)
     local label = parent:CreateFontString(nil, "OVERLAY", template or "GameFontHighlightSmall")
@@ -61,7 +70,8 @@ local function EarlyControls(parent, event, row, settings)
     early:SetHitRectInsets(0, -150, 0, 0)
     early.label:SetFontObject(GameFontHighlightSmall)
     early:SetScript("OnClick", function(button)
-        settings.enabled = button:GetChecked() and true or false
+        EditableReminders(row)
+        control.settings.enabled = button:GetChecked() and true or false
         addon:UpdateOptions()
         addon:QueueRefresh()
     end)
@@ -73,7 +83,10 @@ local function EarlyControls(parent, event, row, settings)
     minutes:SetMaxLetters(event.earlyReminderDays and 3 or 2)
     local function SaveMinutes(input)
         local value = Normalize(addon, input:GetText())
-        settings[field] = value
+        if value ~= control.settings[field] then
+            EditableReminders(row)
+            control.settings[field] = value
+        end
         input:SetText(value and tostring(value) or "")
         addon:QueueRefresh()
     end
@@ -83,7 +96,7 @@ local function EarlyControls(parent, event, row, settings)
         input:ClearFocus()
     end)
     minutes:SetScript("OnEscapePressed", function(input)
-        input:SetText(settings[field] and tostring(settings[field]) or "")
+        input:SetText(control.settings[field] and tostring(control.settings[field]) or "")
         input:ClearFocus()
     end)
     Label(control.frame, event.earlyReminderDays and "days before (1-365)" or "min before (1-10)", 232, -7)
@@ -94,9 +107,9 @@ local function EarlyControls(parent, event, row, settings)
     control.remove:SetText("-")
     control.remove:SetScript("OnClick", function()
         SaveFocusedReminders()
-        local saved = addon.db.earlyReminders[event.key].reminders
+        local saved = EditableReminders(row).reminders
         for index, value in ipairs(saved) do
-            if value == settings then table.remove(saved, index); break end
+            if value == control.settings then table.remove(saved, index); break end
         end
         for index, value in ipairs(row.earlyControls) do
             if value == control then table.remove(row.earlyControls, index); break end
@@ -112,26 +125,32 @@ end
 
 function addon:UpdateOptions()
     if not window or not window:IsShown() then return end
-    if window.minimapCheck then window.minimapCheck:SetChecked(not self.db.minimap.hide) end
+    if window.countdownCheck then window.countdownCheck:SetChecked(self:GetOption("countdownHUDEnabled")) end
+    if window.minimapCheck then
+        local hide = self.db.minimap.hide
+        if self:GetOptionsScope() == "global" then hide = EventNotifierDB.minimap.hide end
+        window.minimapCheck:SetChecked(not hide)
+    end
     if window.redundantCheck then
-        window.redundantCheck:SetChecked(self.db.redundantReminders)
-        window.intervalInput:SetEnabled(self.db.redundantReminders)
+        window.redundantCheck:SetChecked(self:GetOption("redundantReminders"))
+        window.intervalInput:SetEnabled(self:GetOption("redundantReminders"))
         for _, input in ipairs(window.settingInputs) do
-            if not input:HasFocus() then input:SetText(tostring(self.db[input.settingKey])) end
+            if not input:HasFocus() then input:SetText(tostring(self:GetOption(input.settingKey))) end
         end
     end
     for _, row in ipairs(window.rows) do
-        row.check:SetChecked(self.db.selected[row.event.key])
+        local selected = self:GetOptionEntry("selected", row.event.key)
+        row.check:SetChecked(selected)
         for _, control in ipairs(row.earlyControls) do
             control.check:SetChecked(control.settings.enabled)
-            control.check:SetEnabled(self.db.selected[row.event.key])
-            control.input:SetEnabled(self.db.selected[row.event.key] and control.settings.enabled)
+            control.check:SetEnabled(selected)
+            control.input:SetEnabled(selected and control.settings.enabled)
             if not control.input:HasFocus() then
                 local value = control.settings[control.field]
                 control.input:SetText(value and tostring(value) or "")
             end
         end
-        if row.addReminder then row.addReminder:SetEnabled(self.db.selected[row.event.key]) end
+        if row.addReminder then row.addReminder:SetEnabled(selected) end
         local available = false
         for _, entry in pairs(self.active or {}) do
             if entry.event.key == row.event.key then
@@ -155,7 +174,7 @@ function addon:ToggleOptions()
     end
 
     window = CreateFrame("Frame", "EventNotifierOptions", UIParent, "BasicFrameTemplateWithInset")
-    window:SetSize(480, 518)
+    window:SetSize(480, 648)
     window:SetPoint("CENTER")
     window:SetClampedToScreen(true)
     window:SetMovable(true)
@@ -169,10 +188,48 @@ function addon:ToggleOptions()
     table.insert(UISpecialFrames, "EventNotifierOptions")
 
     local content = TabContent(window)
-    content:SetPoint("TOPLEFT", 12, -69)
+    content:SetPoint("TOPLEFT", 12, -99)
     content:SetPoint("BOTTOMRIGHT", -12, 76)
     window.panels, window.tabs, window.rows = {}, {}, {}
     window:SetScript("OnHide", SaveFocusedReminders)
+    window.scopeTabs = {}
+    local function SelectScope(scope)
+        SaveFocusedReminders()
+        self.optionsScope = scope
+        if window.resetOverrides then window.resetOverrides:SetShown(scope == "character") end
+        for key, tab in pairs(window.scopeTabs) do
+            if key == scope then PanelTemplates_SelectTab(tab) else PanelTemplates_DeselectTab(tab) end
+        end
+        if RebuildReminders then RebuildReminders() end
+        self:UpdateOptions()
+    end
+    for index, scope in ipairs({ { key = "global", label = "Global" },
+        { key = "character", label = "Per Character" } }) do
+        local tab = TopTab(window, scope.label, 20 + (index - 1) * 150, -40, 145)
+        window.scopeTabs[scope.key] = tab
+        tab:SetScript("OnClick", function() SelectScope(scope.key) end)
+    end
+    window.resetOverrides = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+    window.resetOverrides:SetSize(180, 24)
+    window.resetOverrides:SetPoint("BOTTOMRIGHT", -20, 38)
+    window.resetOverrides:SetText("Use Global for All")
+    window.resetOverrides:SetScript("OnClick", function()
+        SaveFocusedReminders()
+        for key in pairs(EventNotifierCharacterDB.selected) do EventNotifierCharacterDB.selected[key] = nil end
+        for key in pairs(EventNotifierCharacterDB.earlyReminders) do EventNotifierCharacterDB.earlyReminders[key] = nil end
+        for key in pairs(EventNotifierCharacterDB.minimap) do EventNotifierCharacterDB.minimap[key] = nil end
+        for _, key in ipairs({ "redundantReminders", "redundantInterval", "notificationDuration",
+            "notificationScale", "notificationPosition", "countdownHUDEnabled", "countdownHUDPosition", "countdownHUDScale" }) do EventNotifierCharacterDB[key] = nil end
+        RebuildReminders()
+        self:RefreshMinimapButton()
+        self:UpdateNotificationScale()
+        self:RefreshCountdownHUDPosition()
+        self:UpdateCountdownHUDScale()
+        self:UpdateCountdownHUD()
+        self:ResetRedundantReminderTimer()
+        self:UpdateOptions()
+        self:QueueRefresh(true)
+    end)
     local categories = {
         { key = "expansions", name = "Expansions" },
         { key = "holidays", name = "Holidays" },
@@ -194,10 +251,10 @@ function addon:ToggleOptions()
     end
     for index, category in ipairs(categories) do
         local panel = CreateFrame("Frame", nil, window)
-        panel:SetPoint("TOPLEFT", 16, -80)
-        panel:SetSize(448, 350)
+        panel:SetPoint("TOPLEFT", 16, -110)
+        panel:SetSize(448, 450)
         window.panels[category.key] = panel
-        local tab = TopTab(window, category.name, 20 + (index - 1) * 110, -40, 106)
+        local tab = TopTab(window, category.name, 20 + (index - 1) * 110, -70, 106)
         tab:SetScript("OnClick", function() SelectTab(category.key) end)
         window.tabs[category.key] = tab
     end
@@ -262,7 +319,7 @@ function addon:ToggleOptions()
         local y = category == "holidays" and holidayPositions[event.holidayGroup] or positions[category]
         local heading
         if category == "midnight" then
-            local group = event.reminder and "Weekly and on-demand activities" or "Recurring world events"
+            local group = event.expansion or (event.reminder and "Weekly and on-demand activities" or "Recurring world events")
             if group ~= previousGroup then
                 heading = Label(parent, group, 4, y - 4, "GameFontNormal")
                 y = y - 28
@@ -271,7 +328,8 @@ function addon:ToggleOptions()
         end
         local check = Checkbox(parent, event.name, 0, y)
         check:SetScript("OnClick", function(button)
-            self.db.selected[event.key] = button:GetChecked() and true or false
+            local target = self:GetOptionsScope() == "character" and EventNotifierCharacterDB or EventNotifierDB
+            target.selected[event.key] = button:GetChecked() and true or false
             self:UpdateOptions()
             self:QueueRefresh()
         end)
@@ -302,15 +360,16 @@ function addon:ToggleOptions()
             row.rewards:SetScript("OnClick", function() self:ShowEventRewards(event.key) end)
         end
         if event.earlyReminder or event.earlyReminderDays then
-            local settings = self.db.earlyReminders[event.key]
+            local settings = self:GetOptionEntry("earlyReminders", event.key)
             for _, saved in ipairs(settings.reminders) do EarlyControls(parent, event, row, saved) end
             check:SetHitRectInsets(0, -240, 0, 0)
             row.addReminder = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
             row.addReminder:SetSize(22, 22)
             row.addReminder:SetText("+")
             row.addReminder:SetScript("OnClick", function()
-                if not self.db.selected[event.key] then return end
+                if not self:GetOptionEntry("selected", event.key) then return end
                 SaveFocusedReminders()
+                settings = EditableReminders(row)
                 local saved = { enabled = true }
                 settings.reminders[#settings.reminders + 1] = saved
                 local control = EarlyControls(parent, event, row, saved)
@@ -358,6 +417,17 @@ function addon:ToggleOptions()
         end
     end
     LayoutRows()
+    RebuildReminders = function()
+        for _, row in ipairs(window.rows) do
+            if row.event.earlyReminder or row.event.earlyReminderDays then
+                for _, control in ipairs(row.earlyControls) do control.frame:Hide() end
+                row.earlyControls = {}
+                local settings = self:GetOptionEntry("earlyReminders", row.event.key)
+                for _, saved in ipairs(settings.reminders) do EarlyControls(row.parent, row.event, row, saved) end
+            end
+        end
+        LayoutRows()
+    end
     SelectHolidayTab("major")
 
     Label(window.panels.settings, "Notification position", 4, -12, "GameFontNormal")
@@ -377,12 +447,12 @@ function addon:ToggleOptions()
     Label(window.panels.settings, "Reminders and display", 4, -100, "GameFontNormal")
     window.redundantCheck = Checkbox(window.panels.settings, "Enable redundant reminders", 0, -120)
     window.redundantCheck:SetScript("OnClick", function(button)
-        self.db.redundantReminders = button:GetChecked() and true or false
+        self:SetOption("redundantReminders", button:GetChecked() and true or false)
         self:ResetRedundantReminderTimer()
         self:UpdateOptions()
     end)
     window.settingInputs = {}
-    local function NumberSetting(key, x, y, maximum, changed)
+    local function NumberSetting(key, x, y, maximum, changed, minimum)
         local input = CreateFrame("EditBox", nil, window.panels.settings, "InputBoxTemplate")
         input:SetSize(48, 22)
         input:SetPoint("TOPLEFT", x, y)
@@ -391,15 +461,16 @@ function addon:ToggleOptions()
         input:SetMaxLetters(4)
         input.settingKey = key
         local function Save(box)
-            local value = tonumber(box:GetText()) or self.db[key]
-            self.db[key] = math.max(1, math.min(maximum, math.floor(value)))
-            box:SetText(tostring(self.db[key]))
+            local value = tonumber(box:GetText()) or self:GetOption(key)
+            value = math.max(minimum or 1, math.min(maximum, math.floor(value)))
+            if value ~= self:GetOption(key) then self:SetOption(key, value) end
+            box:SetText(tostring(value))
             if changed then changed() end
         end
         input:SetScript("OnEditFocusLost", Save)
         input:SetScript("OnEnterPressed", function(box) box:ClearFocus() end)
         input:SetScript("OnEscapePressed", function(box)
-            box:SetText(tostring(self.db[key])); box:ClearFocus()
+            box:SetText(tostring(self:GetOption(key))); box:ClearFocus()
         end)
         window.settingInputs[#window.settingInputs + 1] = input
         return input
@@ -410,21 +481,47 @@ function addon:ToggleOptions()
     Label(window.panels.settings, "minutes between reminders (1–1440)", 76, -162)
     NumberSetting("notificationDuration", 16, -188, 300)
     Label(window.panels.settings, "seconds to display alerts (1–300)", 76, -194)
+    NumberSetting("notificationScale", 16, -216, 150, function()
+        self:UpdateNotificationScale()
+    end, 50)
+    Label(window.panels.settings, "notification size % (50–150)", 76, -222)
 
-    Label(window.panels.settings, "Test notifications", 4, -224, "GameFontNormal")
+    Label(window.panels.settings, "Test notifications", 4, -244, "GameFontNormal")
     local test = CreateFrame("Button", nil, window.panels.settings, "UIPanelButtonTemplate")
     test:SetSize(200, 26)
-    test:SetPoint("TOPLEFT", 4, -246)
+    test:SetPoint("TOPLEFT", 4, -264)
     test:SetText("Test All")
     test:SetScript("OnClick", function() self:TestAlert("all") end)
-    Label(window.panels.settings, "Samples work even when their event is not selected.", 214, -253)
+    Label(window.panels.settings, "Samples work even when their event is not selected.", 214, -271)
 
-    Label(window.panels.settings, "Minimap button", 4, -286, "GameFontNormal")
-    window.minimapCheck = Checkbox(window.panels.settings, "Show minimap button", 0, -306)
+    Label(window.panels.settings, "Minimap button", 4, -300, "GameFontNormal")
+    window.minimapCheck = Checkbox(window.panels.settings, "Show minimap button", 0, -320)
     window.minimapCheck:SetScript("OnClick", function(button)
         self:SetMinimapButtonShown(button:GetChecked() and true or false)
     end)
 
+    Label(window.panels.settings, "Countdown HUD", 4, -360, "GameFontNormal")
+    window.countdownCheck = Checkbox(window.panels.settings, "Show countdown HUD", 0, -380)
+    window.countdownCheck:SetScript("OnClick", function(button)
+        self:SetOption("countdownHUDEnabled", button:GetChecked() and true or false)
+        self:UpdateCountdownHUD()
+        self:QueueRefresh(true)
+        self:UpdateOptions()
+    end)
+    local moveHUD = CreateFrame("Button", nil, window.panels.settings, "UIPanelButtonTemplate")
+    moveHUD:SetSize(150, 26)
+    moveHUD:SetPoint("TOPLEFT", 4, -414)
+    moveHUD:SetText("Move / Resize HUD")
+    moveHUD:SetScript("OnClick", function() self:ToggleCountdownHUDMove() end)
+    local resetHUD = CreateFrame("Button", nil, window.panels.settings, "UIPanelButtonTemplate")
+    resetHUD:SetSize(130, 26)
+    resetHUD:SetPoint("LEFT", moveHUD, "RIGHT", 10, 0)
+    resetHUD:SetText("Reset HUD Position")
+    resetHUD:SetScript("OnClick", function() self:ResetCountdownHUDPosition() end)
+    NumberSetting("countdownHUDScale", 310, -416, 150, function() self:UpdateCountdownHUDScale() end, 50)
+    Label(window.panels.settings, "HUD % (50–150)", 370, -422)
+
+    SelectScope(self:GetOptionsScope())
     SelectTab("expansions")
     self:QueueRefresh(true)
 end

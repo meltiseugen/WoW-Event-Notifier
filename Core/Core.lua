@@ -13,6 +13,87 @@ local reminderDay
 local manualReplay
 local nextRedundantReminder
 
+local settingKeys = { redundantReminders = true, redundantInterval = true, notificationDuration = true,
+    notificationScale = true, notificationPosition = true, countdownHUDEnabled = true, countdownHUDPosition = true,
+    countdownHUDScale = true }
+
+local function Copy(value)
+    if type(value) ~= "table" then return value end
+    local result = {}
+    for key, item in pairs(value) do result[key] = Copy(item) end
+    return result
+end
+
+function addon:GetOptionsScope()
+    return self.optionsScope or "global"
+end
+
+function addon:GetOption(key)
+    if self:GetOptionsScope() == "character" then return self.db[key] end
+    return EventNotifierDB[key]
+end
+
+function addon:SetOption(key, value)
+    local target = self:GetOptionsScope() == "character" and EventNotifierCharacterDB or EventNotifierDB
+    if (key == "notificationPosition" or key == "countdownHUDPosition") and value == nil and target == EventNotifierCharacterDB then
+        target[key] = false
+    else
+        target[key] = value
+    end
+end
+
+function addon:GetOptionEntry(key, entry, edit)
+    local global = EventNotifierDB[key]
+    if self:GetOptionsScope() == "global" then return global[entry] end
+    local overrides = EventNotifierCharacterDB[key]
+    if edit and overrides[entry] == nil then overrides[entry] = Copy(global[entry]) end
+    if overrides[entry] ~= nil then return overrides[entry] end
+    return global[entry]
+end
+
+local function InitializeScopedSettings()
+    EventNotifierCharacterDB = type(EventNotifierCharacterDB) == "table" and EventNotifierCharacterDB or {}
+    local character, global = EventNotifierCharacterDB, EventNotifierDB
+    character.selected = type(character.selected) == "table" and character.selected or {}
+    character.earlyReminders = type(character.earlyReminders) == "table" and character.earlyReminders or {}
+    character.minimap = type(character.minimap) == "table" and character.minimap or {}
+    global.minimap = type(global.minimap) == "table" and global.minimap or {}
+    local selected = setmetatable({}, { __index = function(_, key)
+        local value = character.selected[key]
+        if value ~= nil then return value end
+        return global.selected[key]
+    end })
+    local early = setmetatable({}, { __index = function(_, key)
+        return character.earlyReminders[key] or global.earlyReminders[key]
+    end })
+    local minimap = setmetatable({}, {
+        __index = function(_, key)
+            local value = character.minimap[key]
+            if value ~= nil then return value end
+            return global.minimap[key]
+        end,
+        __newindex = function(_, key, value)
+            local target = addon:GetOptionsScope() == "character" and character.minimap or global.minimap
+            target[key] = value
+        end,
+    })
+    addon.db = setmetatable({}, {
+        __index = function(_, key)
+            if key == "selected" then return selected end
+            if key == "earlyReminders" then return early end
+            if key == "minimap" then return minimap end
+            if settingKeys[key] and character[key] ~= nil then
+                if (key == "notificationPosition" or key == "countdownHUDPosition") and character[key] == false then return nil end
+                return character[key]
+            end
+            return global[key]
+        end,
+        __newindex = function(_, key, value)
+            if settingKeys[key] then addon:SetOption(key, value) else global[key] = value end
+        end,
+    })
+end
+
 function addon:ResetRedundantReminderTimer()
     nextRedundantReminder = self.db.redundantReminders and
         (GetServerTime() + self.db.redundantInterval * 60) or nil
@@ -32,7 +113,6 @@ end
 
 addon.testAlerts = {
     { key = "stormarionAssault", label = "Test Alert", startOffset = 300, upcoming = true },
-    { key = "aqirInvasions", label = "Test Aqir Invasion", startOffset = 0, endOffset = 600, objectivePhase = true },
     { key = "curseSurges", label = "Test Curse Surge", startOffset = 300, upcoming = true, areaPoiID = 8936 },
     { key = "timewalking", label = "Test Timewalking", startOffset = -3600, endOffset = 2 * 86400 },
     { key = "legendsOfTheHaranir", label = "Test Weekly Reminder", statusText = "Weekly visit reminder" },
@@ -114,17 +194,18 @@ function addon:Refresh()
     if repeatDaily then nextRedundantReminder = now + self.db.redundantInterval * 60 end
     ReadSchedule(now)
     local active, hasSchedule = {}, {}
+    local hudUpcoming = {}
     local nextChange = nextRead > now and nextRead or (now + 6 * 3600)
     if nextRedundantReminder then nextChange = math.min(nextChange, nextRedundantReminder) end
 
-    local function ConsiderEarly(event, id, poi, startTime, endTime, occurrenceKey, mapID)
+    local function ConsiderEarly(event, id, poi, startTime, endTime, occurrenceKey, mapID, estimated, waypoint)
         if not event.earlyReminder then return end
         if not self.db.selected[event.key]
             or not startTime or startTime <= now
             or (poi and (not self:Accessible(poi.isLocked) or poi.isLocked)) then
             return
         end
-        local identity = event.key == "aqirInvasions" and "aqir" or tostring(id)
+        local identity = tostring(id)
         local legacyKey = "early:" .. identity .. ":" .. tostring(occurrenceKey or startTime)
         local due = {}
         for _, lead in ipairs(self:GetEarlyReminderValues(event)) do
@@ -143,8 +224,10 @@ function addon:Refresh()
             local minutes = math.ceil((startTime - now) / 60)
             local name = poi and poi.name or event.name
             self:Notify(name .. " starts in " .. minutes .. (minutes == 1 and " minute." or " minutes."), {
-                title = name, icon = event.icon, startTime = startTime, endTime = endTime, upcoming = true,
-                eventKey = event.key, areaPoiID = id, mapID = mapID or self:GetEventMap(id),
+                title = name .. (estimated and " (Estimated)" or ""), icon = event.icon,
+                startTime = startTime, endTime = endTime, upcoming = true,
+                eventKey = event.key, areaPoiID = not estimated and id or nil,
+                mapID = mapID or (not estimated and self:GetEventMap(id) or nil), waypoint = waypoint,
             })
             for _, key in ipairs(due) do self.db.notified[key] = endTime or startTime end
         end
@@ -192,19 +275,14 @@ function addon:Refresh()
             local startTime, endTime = self:GetWindow(event, info, now)
             if startTime then
                 ConsiderEarly(event, id, poi, startTime, endTime, nil, mapID)
-                -- A weekly Aqir rotation represents an hourly invasion. During
-                -- the current invasion, its next hourly start is already known.
-                if event.key == "aqirInvasions" and info.endTime - info.startTime > 3600 then
-                    local nextStart, nextEnd = self:GetWindow(event, info, startTime + 600)
-                    ConsiderEarly(event, id, poi, nextStart, nextEnd, nil, mapID)
-                end
                 if startTime > now then
+                    local previous = hudUpcoming[event.key]
+                    if not previous or startTime < previous.startTime then
+                        hudUpcoming[event.key] = { startTime = startTime, endTime = endTime, areaPoiID = id, mapID = mapID }
+                    end
                     nextChange = math.min(nextChange, startTime)
                 else
                     Consider(id, poi, startTime, endTime, mapID)
-                    if active[id] and event.key == "aqirInvasions" and info.endTime - info.startTime > 3600 then
-                        active[id].objectivePhase = true
-                    end
                     nextChange = math.min(nextChange, endTime)
                 end
             end
@@ -218,35 +296,14 @@ function addon:Refresh()
         end
         local endTime
         local seconds = C_AreaPoiInfo.GetAreaPOISecondsLeft(id)
-        if hasSchedule[id] then
-            local intoHour = now % 3600
-            -- The weekly rotation marker must not hide an actual short boss timer.
-            if event.key ~= "aqirInvasions" or intoHour < 600 or intoHour >= 1200
-                or not seconds or seconds <= 0 or seconds > 600 then return end
-        end
+        if hasSchedule[id] then return end
         if seconds and seconds <= 0 then
             return
         end
         if seconds and seconds > 0 then
             endTime = now + seconds
         end
-        if event.key == "aqirInvasions" then
-            local hour = now - now % 3600
-            if not endTime or endTime > hour + 3600 then
-                ConsiderEarly(event, id, poi, hour + 3600, hour + 4200, nil, mapID)
-            end
-            if now < hour + 600 then
-                Consider(id, poi, hour, hour + 600, mapID)
-                if active[id] then active[id].objectivePhase = true end
-                nextChange = math.min(nextChange, hour + 600)
-            elseif seconds and seconds > 0 and seconds <= 600 then
-                -- A short live timer after the objectives can represent the boss.
-                Consider(id, poi, hour, endTime, mapID)
-                nextChange = math.min(nextChange, endTime)
-            else
-                nextChange = math.min(nextChange, hour + 3600)
-            end
-        elseif not seconds or seconds > 0 then
+        if not seconds or seconds > 0 then
             Consider(id, poi, nil, endTime, mapID)
             if endTime then
                 nextChange = math.min(nextChange, endTime)
@@ -283,7 +340,71 @@ function addon:Refresh()
     if taskChange then nextChange = math.min(nextChange, taskChange) end
     self:ReadActivityVignettes(active)
 
+    if C_TaskQuest and C_TaskQuest.IsActive and not InCombatLockdown() then
+        for _, event in ipairs(self.legacyEvents) do
+            if self.db.selected[event.key] and event.taskIDs then
+                for _, questID in ipairs(event.taskIDs) do
+                    if C_TaskQuest.IsActive(questID) then
+                        local mapID = C_TaskQuest.GetQuestZoneID and C_TaskQuest.GetQuestZoneID(questID)
+                        local seconds = C_TaskQuest.GetQuestTimeLeftSeconds and C_TaskQuest.GetQuestTimeLeftSeconds(questID)
+                        active["legacyTask:" .. questID] = { event = event, questID = questID, mapID = mapID,
+                            endTime = seconds and seconds > 0 and now + seconds or nil }
+                    end
+                end
+            end
+        end
+    end
+
+    -- Older expansions can lack scheduler data. Their fixed-cycle windows are
+    -- explicitly estimates and never replace a live or scheduled observation.
+    local region = GetCurrentRegion and GetCurrentRegion() or nil
+    local reset = C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset and C_DateAndTime.GetSecondsUntilWeeklyReset()
+    local activeEvents = {}
+    for _, entry in pairs(active) do activeEvents[entry.event.key] = true end
+    for _, event in ipairs(self.legacyEvents) do
+        if self.db.selected[event.key] and not event.taskIDs and not activeEvents[event.key] and not hudUpcoming[event.key]
+            and region and region >= 1 and region <= 5 and (not event.euOnlyEstimate or region == 3) then
+            local anchor = event.regionOffsets and event.regionOffsets[region]
+            if not anchor and reset then anchor = now - (604800 - reset) + event.offset end
+            if event.key == "dragonflightRares" and region == 3 and reset then
+                anchor = now - (604800 - reset) + 14480
+            end
+            if anchor then
+                local cycle = math.floor((now - anchor) / event.interval)
+                local start = anchor + cycle * event.interval
+                local slot = cycle % 5
+                local isActive = now < start + event.duration and (not event.skipTrialSlots or slot >= 2)
+                local function Rotation(index)
+                    local choices = self.legacyRotations[event.key]
+                    return choices and choices[index % #choices + 1]
+                end
+                if isActive then
+                    local id = "estimate:" .. event.key
+                    local rotation = Rotation(cycle)
+                    active[id] = { event = event, startTime = start, endTime = start + event.duration,
+                        estimated = true, message = event.name .. " may be active (estimated schedule).",
+                        rotation = rotation, waypoint = rotation and rotation.mapID and rotation or nil,
+                        title = (rotation and rotation.name or event.name) .. " (Estimated)" }
+                    nextChange = math.min(nextChange, start + event.duration)
+                else
+                    local nextStart = start + event.interval
+                    if event.skipTrialSlots then
+                        local nextSlot = (cycle + 1) % 5
+                        while nextSlot < 2 do nextStart = nextStart + event.interval; nextSlot = (nextSlot + 1) % 5 end
+                    end
+                    local rotation = Rotation(math.floor((nextStart - anchor) / event.interval))
+                    ConsiderEarly(event, "legacy:" .. event.key, nil, nextStart, nextStart + event.duration,
+                        nil, nil, true, rotation and rotation.mapID and rotation or nil)
+                    hudUpcoming[event.key] = { startTime = nextStart, estimated = true,
+                        rotation = rotation, waypoint = rotation and rotation.mapID and rotation or nil }
+                    nextChange = math.min(nextChange, nextStart)
+                end
+            end
+        end
+    end
+
     local calendar, calendarChange, upcomingCalendar = self:GetCalendarActivities(now)
+    for _, entry in ipairs(upcomingCalendar) do hudUpcoming[entry.event.key] = entry end
     self:NotifyUpcomingHolidays(now, upcomingCalendar, calendar, repeatDaily)
     for key, entry in pairs(calendar) do active[key] = entry end
     if calendarChange then
@@ -297,17 +418,17 @@ function addon:Refresh()
     end
 
     self.active = active
+    self.hudUpcoming = hudUpcoming
+    if self.UpdateActivityCompletionSnapshots then self:UpdateActivityCompletionSnapshots() end
+    if self.UpdateCountdownHUD then self:UpdateCountdownHUD() end
     local activeKeys, repeatedKeys = {}, {}
     for id, entry in pairs(active) do
         local daily = entry.event.reminder == "daily"
         local weekly = entry.event.reminder == "weekly"
         local allDay = daily or weekly
-        -- Aqir has several aliases/projections for the same hourly invasion.
-        local identity = entry.event.key == "aqirInvasions" and "aqir"
-            or (entry.event.key == "stormarionAssault" and "stormarion")
+        local identity = (entry.event.key == "stormarionAssault" and "stormarion")
             or (entry.event.groupOccurrences and entry.event.key) or tostring(id)
-        local occurrence = entry.event.key == "aqirInvasions" and (now - now % 3600)
-            or entry.occurrenceKey or entry.startTime or "live"
+        local occurrence = entry.occurrenceKey or entry.startTime or "live"
         local key = identity .. ":" .. tostring(occurrence)
         local replayKey = allDay and entry.event.key or key
         activeKeys[key] = true
@@ -340,6 +461,7 @@ function addon:Refresh()
                     startTime = entry.startTime, endTime = entry.endTime,
                     group = allDay and "daily" or "recurring", eventKey = entry.event.key,
                     areaPoiID = entry.areaPoiID, mapID = entry.mapID, reminder = entry.event.reminder,
+                    waypoint = entry.waypoint,
                     calendar = entry.calendar, redundant = redundant and alreadySeen and not replay,
                     completedReminder = entry.completed,
                     statusText = entry.visitReminder and (entry.completed and "Completed this week"
@@ -373,8 +495,7 @@ function addon:Refresh()
         -- A known schedule identifies every occurrence separately. For live
         -- markers, retain the last sighting briefly across missing map data.
         if alreadySeen and not allDay then
-            self.db.notified[key] = entry.event.key == "aqirInvasions" and (now - now % 3600 + 3600)
-                or entry.endTime or (now + 3600)
+            self.db.notified[key] = entry.endTime or (now + 3600)
             if not entry.calendar then
                 notified[id] = {
                     key = key, lastSeen = now, endTime = entry.endTime,
@@ -388,8 +509,7 @@ function addon:Refresh()
             notified[id] = nil
         elseif not active[id] and now - entry.lastSeen >= 60 then
             notified[id] = nil
-            -- Keep the hourly identity through the boss phase, including reloads.
-            if not activeKeys[entry.key] and not entry.key:match("^aqir:") then
+            if not activeKeys[entry.key] then
                 self.db.notified[entry.key] = nil
             end
         elseif not active[id] then
@@ -454,6 +574,9 @@ frame:SetScript("OnEvent", function(_, event, name)
         addon.db.redundantReminders = addon.db.redundantReminders == true
         addon.db.redundantInterval = math.max(1, math.min(1440, math.floor(tonumber(addon.db.redundantInterval) or 30)))
         addon.db.notificationDuration = math.max(1, math.min(300, math.floor(tonumber(addon.db.notificationDuration) or 8)))
+        addon.db.notificationScale = math.max(50, math.min(150, math.floor(tonumber(addon.db.notificationScale) or 100)))
+        addon.db.countdownHUDEnabled = addon.db.countdownHUDEnabled == true
+        addon.db.countdownHUDScale = math.max(50, math.min(150, math.floor(tonumber(addon.db.countdownHUDScale) or 100)))
         addon.db.selected = type(addon.db.selected) == "table" and addon.db.selected or {}
         addon.db.notified = type(addon.db.notified) == "table" and addon.db.notified or {}
         addon.db.live = type(addon.db.live) == "table" and addon.db.live or {}
@@ -508,8 +631,7 @@ frame:SetScript("OnEvent", function(_, event, name)
         for key, expires in pairs(addon.db.notified) do
             local identity = type(key) == "string" and key:match("^early:([^:]+):([^:]+)$")
             if identity then
-                local entry = identity == "aqir" and addon.eventsByKey.aqirInvasions
-                    or addon:MatchEvent(tonumber(identity) or 0)
+                local entry = addon:MatchEvent(tonumber(identity) or 0)
                 local lead = entry and legacyLeads[entry.key]
                 if entry and entry.earlyReminder and lead then
                     migrated[#migrated + 1] = { old = key, key = key .. ":" .. lead, expires = expires }
@@ -520,6 +642,7 @@ frame:SetScript("OnEvent", function(_, event, name)
             addon.db.notified[entry.key] = addon.db.notified[entry.key] or entry.expires
             addon.db.notified[entry.old] = nil
         end
+        InitializeScopedSettings()
         addon:InitializeMinimapButton()
         ready = true
     elseif event == "EVENT_SCHEDULER_UPDATE" then

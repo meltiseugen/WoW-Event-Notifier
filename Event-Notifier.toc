@@ -4,6 +4,7 @@
 ## Author: Eugen
 ## Version: 1.2.0
 ## SavedVariables: EventNotifierDB
+## SavedVariablesPerCharacter: EventNotifierCharacterDB
 
 Libs\LibStub\LibStub.lua
 Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
@@ -11,13 +12,17 @@ Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
 Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
 
 Data\Holidays.lua
+Data\LegacyRotations.lua
+Data\LegacyEvents.lua
 Data\Events.lua
 Core\Calendar.lua
 Core\Waypoints.lua
 Core\Activities.lua
 UI\Notifications.lua
+UI\CountdownHUD.lua
 Core\Core.lua
 Data\RewardCatalogs.lua
+Data\LegacyRewards.lua
 Data\HolidayRewards.lua
 Data\TimewalkingRewards.lua
 UI\Rewards.lua

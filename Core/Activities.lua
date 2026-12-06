@@ -126,9 +126,7 @@ function addon:ReadActivityTasks(now, active)
                         local key = "task:" .. id
                         local entry = { event = event, poi = { name = name }, mapID = mapID,
                             questID = id, endTime = endTime }
-                        if event.key == "aqirInvasions" then
-                            entry.startTime = now - now % 3600
-                        elseif event.groupOccurrences then
+                        if event.groupOccurrences then
                             -- Same expiry identifies the rotation, without assuming an epoch anchor.
                             entry.occurrenceKey = endTime and math.floor((endTime + 5) / 10)
                             key = event.key
@@ -161,11 +159,13 @@ end
 function addon:ReadActivityVignettes(active)
     if InCombatLockdown() or not C_VignetteInfo or not C_Map.GetBestMapForUnit then return end
     local mapID = C_Map.GetBestMapForUnit("player")
-    if mapID ~= 2509 and mapID ~= 2395 and mapID ~= 2437 then return end
+    if mapID ~= 2509 and mapID ~= 2395 and mapID ~= 2437 and mapID ~= 2215 and mapID ~= 2200 then return end
     for _, guid in ipairs(C_VignetteInfo.GetVignettes() or {}) do
         local info = C_VignetteInfo.GetVignetteInfo(guid)
         if info and self:Accessible(info.isDead) and not info.isDead then
-            local event = self:MatchEvent(0, info, mapID)
+            local vignetteID = type(guid) == "string" and tonumber(guid:match("^[^-]+%-[^-]+%-[^-]+%-[^-]+%-[^-]+%-(%d+)"))
+            local legacyKey = vignetteID and self.legacyVignettes[vignetteID]
+            local event = legacyKey and self.eventsByKey[legacyKey] or self:MatchEvent(0, info, mapID)
             if event and not event.reminder and self.db.selected[event.key] then
                 local alreadyActive = false
                 for _, entry in pairs(active) do
@@ -173,8 +173,7 @@ function addon:ReadActivityVignettes(active)
                 end
                 if not alreadyActive then
                     active["vignette:" .. guid] = { event = event, poi = info, mapID = mapID,
-                        vignetteGUID = guid, startTime = event.key == "aqirInvasions"
-                            and (GetServerTime() - GetServerTime() % 3600) or nil }
+                        vignetteGUID = guid }
                 end
             end
         end

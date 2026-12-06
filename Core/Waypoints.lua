@@ -51,7 +51,11 @@ end
 function addon:GetNotificationDestination(info)
     if InCombatLockdown() then return end
     if info.endTime and info.endTime <= GetServerTime() and (info.calendar or not info.reminder) then return end
-    if info.questID and C_TaskQuest and C_TaskQuest.GetQuestLocation then
+    if info.waypoint then
+        local point = self:Location(info.waypoint.mapID, info.waypoint.x, info.waypoint.y)
+        if point then return point end
+    end
+    if info.questID and info.mapID and C_TaskQuest and C_TaskQuest.GetQuestLocation then
         if not C_TaskQuest.IsActive or C_TaskQuest.IsActive(info.questID) then
             local x, y = C_TaskQuest.GetQuestLocation(info.questID, info.mapID)
             local point = self:Location(info.mapID, x, y)

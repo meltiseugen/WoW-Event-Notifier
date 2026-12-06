@@ -2,8 +2,6 @@ local addonName, addon = ...
 local icon = LibStub("LibDBIcon-1.0")
 
 function addon:InitializeMinimapButton()
-    self.db.minimap = type(self.db.minimap) == "table" and self.db.minimap or {}
-    self.db.minimap.hide = self.db.minimap.hide == true
 
     local launcher = LibStub("LibDataBroker-1.1"):NewDataObject(addonName, {
         type = "launcher",
@@ -28,6 +26,10 @@ end
 
 function addon:SetMinimapButtonShown(shown)
     self.db.minimap.hide = not shown
-    if shown then icon:Show(addonName) else icon:Hide(addonName) end
+    self:RefreshMinimapButton()
     self:UpdateOptions()
+end
+
+function addon:RefreshMinimapButton()
+    icon:Refresh(addonName, self.db.minimap)
 end

@@ -367,7 +367,7 @@ function addon:ShowEventRewards(eventKey, variantKey)
         window.TitleText:SetText((self.eventsByKey[eventKey] or catalog).name .. " - Rewards")
         if benefitCount > 0 then
             window.summary:SetText((#catalog.items > 0 and #catalog.items .. " collectibles  -  " or "")
-                .. benefitCount .. " benefits & activities")
+                .. benefitCount .. " " .. (catalog.benefitLabel or "benefits & activities"))
         elseif #catalog.items == 0 then
             window.summary:SetText("No verified permanent collection rewards")
         else
@@ -380,7 +380,7 @@ function addon:ShowEventRewards(eventKey, variantKey)
         for _, item in ipairs(catalog.items) do entries[#entries + 1] = item end
         for _, benefit in ipairs(catalog.benefits or {}) do entries[#entries + 1] = benefit end
         window.rowCount = 0
-        for _, group in ipairs({ "Mounts", "Pets", "Toys", "Cosmetics", "Decor", "Buffs & activities" }) do
+        for _, group in ipairs({ "Mounts", "Pets", "Toys", "Cosmetics", "Decor", "Buffs & activities", "Event rewards" }) do
             local headingShown = false
             for _, item in ipairs(entries) do
                 if item.group == group then
@@ -425,7 +425,7 @@ function addon:ShowEventRewards(eventKey, variantKey)
             end
         end
         window.list:SetHeight(math.max(318, -y + 8))
-        window.total:SetText(#catalog.items == 0 and (benefitCount > 0 and "Hover a benefit for instructions and limits" or "No verified permanent collection unlocks") or extraCost and "Prices shown per reward" or (catalog.currencyID or catalog.currencyItemID or catalog.gold)
+        window.total:SetText(#catalog.items == 0 and (benefitCount > 0 and "Hover an activity for details" or "No verified permanent collection unlocks") or (extraCost or catalog.noTotal) and "Prices shown per reward" or (catalog.currencyID or catalog.currencyItemID or catalog.gold)
             and ((unpriced and "Priced purchases: " or "One of each: ") .. Amount(total) .. " " .. catalog.currencyShort)
             or "No guaranteed drop rates")
         local destination = Destination(catalog)
