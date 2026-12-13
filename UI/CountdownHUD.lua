@@ -145,6 +145,27 @@ local function WaypointInfo(row)
         waypoint = info.waypoint, endTime = info.endTime }
 end
 
+local function Countdown(row, now)
+    local info = row.info
+    if not info then return end
+    if row.isActive then
+        if info.endTime then return info.endTime end
+        local policy = row.event.schedule
+        if policy and policy.estimateEnd then
+            local duration = policy.displayDuration
+            local start = info.scheduleStart
+            if type(start) == "number" and type(duration) == "number" and duration > 0
+                and start <= now and start + duration > now then
+                return start + duration, true
+            end
+        end
+    elseif info.scheduled then
+        return info.nextStart or info.startTime
+    else
+        return info.startTime
+    end
+end
+
 local function ShowEventTooltip(row)
     if not row.event then return end
     local event, info = row.event, row.info
@@ -184,8 +205,9 @@ local function ShowEventTooltip(row)
     end
     local timing = addon:GetTimingText(info, event)
     if timing then GameTooltip:AddLine(timing, 0.7, 0.7, 0.7) end
-    if row.isActive and info and info.endTime and info.endTime > GetServerTime() then
-        GameTooltip:AddLine("Ends in " .. FormatTime(info.endTime - GetServerTime()), 0.7, 0.7, 0.7)
+    local endTime, approximate = Countdown(row, GetServerTime())
+    if row.isActive and endTime and endTime > GetServerTime() then
+        GameTooltip:AddLine("Ends in " .. (approximate and "~" or "") .. FormatTime(endTime - GetServerTime()), 0.7, 0.7, 0.7)
     end
     if info and info.nextStart and info.nextStart > GetServerTime() then
         GameTooltip:AddLine(addon:GetNextTimerLabel(event) .. FormatTime(math.max(0, info.nextStart - GetServerTime())),
@@ -336,15 +358,10 @@ function addon:UpdateCountdownHUD()
         local now = GetServerTime()
         for index = 1, count do
             local row, info = rows[index], rows[index].info
-            local stamp
-            if info then
-                if row.isActive then stamp = info.endTime
-                elseif info.scheduled then stamp = info.nextStart or info.startTime
-                else stamp = info.startTime end
-            end
+            local stamp, approximate = Countdown(row, now)
             if stamp and stamp > now then
                 local remaining = stamp - now
-                row.time:SetText(FormatTime(remaining))
+                row.time:SetText((approximate and "~" or "") .. FormatTime(remaining))
                 local cycle = info.cycle or row.event.interval
                 -- Calendar events have a known active window, even when their
                 -- recurrence is irregular (for example, Timewalking).
