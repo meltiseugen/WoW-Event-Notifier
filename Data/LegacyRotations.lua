@@ -1,6 +1,7 @@
 local _, addon = ...
 
--- Rotation data from the installed EventsTracker catalogue; these are estimates.
+-- Historical rotation references retained from the existing catalogue. Their
+-- order and old epoch anchors are not used to predict names or destinations.
 addon.legacyRotations = {
     dragonflightRares = {
         { name = "Amethyzar the Glittering", mapID = 2022, x = 63.6/100, y = 55.0/100 },

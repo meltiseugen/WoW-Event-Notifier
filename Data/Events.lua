@@ -117,6 +117,17 @@ addon.events = {
     },
 }
 
+-- Retain their source records and saved selections, but do not expose or track
+-- these activities in the active event catalogue.
+local excludedEvents = {
+    runestoneDefenses = true, templePatrols = true, templeStrikes = true,
+    templeIncursions = true, ancientFoes = true, saltherilsSoiree = true,
+    legendsOfTheHaranir = true, ritualSites = true, abyssAnglers = true,
+}
+for index = #addon.events, 1, -1 do
+    if excludedEvents[addon.events[index].key] then table.remove(addon.events, index) end
+end
+
 addon.timewalkingEvent = {
     key = "timewalking",
     icon = "Interface\\Icons\\INV_Misc_PocketWatch_01",

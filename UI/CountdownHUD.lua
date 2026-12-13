@@ -1,6 +1,24 @@
 local _, addon = ...
 local frame, title, done, rows, scroll, content, resize
 local moving = false
+local entryWidth, entryHeight = 42, 49
+-- The map atlases give the HUD the same transparent event symbols as the map.
+local eventAtlases = {
+    communityFeast = "MajorFactions_MapIcons_Tuskarr64", researchersUnderFire = "MajorFactions_MapIcons_Niffen64",
+    dragonbaneKeep = "MajorFactions_MapIcons_Expedition64", timeRift = "unitframeicon-chromietime",
+    dragonflightRares = "VignetteKillElite", dreamsurge = "dreamsurge_hub-icon",
+    stormsFury = "ElementalStorm-Boss-Water", trialElements = "VignetteLootElite",
+    elementalStorm = "stormcapture-rightglow-earth", superbloom = "MajorFactions_MapIcons_Dream64",
+    bigDig = "Mobile-Archeology", aylaagCamp = "MajorFactions_MapIcons_Centaur64",
+    grandHunts = "minimap-genericevent-hornicon-pressed", emeraldFrenzy = "MajorFactions_Icons_Dream512",
+    theaterTroupe = "UI-EventPoi-TheatreTroupe", beledarsSpawn = "poi-torghast",
+    surgePricing = "ui-eventpoi-shippingandhandling", nightfall = "UI-EventPoi-Nightfall",
+    backToDepths = "nazjatar-nagaevent", factionAssaults = "countdown-swords",
+    nzothMajor = "poi-nzothpylon", nzothMinor = "UI-EventPoi-horrificvision",
+    tormentors = "Tormentors-Boss", covenantAssaults = "NecrolordAssaults-64x64",
+    legionAssaults = "legioninvasion-map-icon-portal", abundance = "UI-EventPoi-abundancebountiful",
+    stormarionAssault = "UI-EventPoi-stormarionassault", curseSurges = "UI-EventPoi-venomoustides",
+}
 
 -- Store only observed quest flags. They are snapshots, not live queries of alts.
 function addon:UpdateActivityCompletionSnapshots()
@@ -98,7 +116,7 @@ local function EnsureFrame()
             local cursorX = GetCursorPosition()
             if not started and math.abs(cursorX - startX) < 1 then return end
             started = true
-            local scale = startScale + (cursorX - startX) / (250 * UIParent:GetEffectiveScale())
+            local scale = startScale + (cursorX - startX) / (frame:GetWidth() * UIParent:GetEffectiveScale())
             local percent = math.max(50, math.min(150, math.floor(scale * 100 + 0.5)))
             if percent ~= addon:GetOption("countdownHUDScale") then
                 addon:SetOption("countdownHUDScale", percent)
@@ -113,84 +131,151 @@ local function EnsureFrame()
     scroll = CreateFrame("ScrollFrame", nil, frame)
     scroll:SetPoint("TOPLEFT", 6, -26)
     scroll:SetPoint("BOTTOMRIGHT", -6, 6)
-    scroll:EnableMouseWheel(true)
-    scroll:SetScript("OnMouseWheel", function(self, delta)
-        local maximum = math.max(0, content:GetHeight() - self:GetHeight())
-        self:SetVerticalScroll(math.max(0, math.min(maximum, self:GetVerticalScroll() - delta * 50)))
-    end)
     content = CreateFrame("Frame", nil, scroll)
-    content:SetSize(238, 25)
+    content:SetSize(entryWidth, entryHeight)
     scroll:SetScrollChild(content)
     rows = {}
     Position()
 end
 
+local function WaypointInfo(row)
+    local info = row.info or {}
+    return { eventKey = row.event.key, areaPoiID = info.areaPoiID,
+        mapID = info.mapID, questID = info.questID, vignetteGUID = info.vignetteGUID,
+        waypoint = info.waypoint, endTime = info.endTime }
+end
+
+local function ShowEventTooltip(row)
+    if not row.event then return end
+    local event, info = row.event, row.info
+    GameTooltip:SetOwner(row, "ANCHOR_BOTTOM", 0, -8)
+    GameTooltip:SetText(event.name, 0, 1, 0.5)
+
+    local point = addon:GetNotificationDestination(WaypointInfo(row))
+    local mapID = point and point.mapID or info and info.mapID
+        or info and info.rotation and info.rotation.mapID
+        or event.waypoint and event.waypoint.mapID
+    local map = mapID and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+    if map and map.name then GameTooltip:AddLine(map.name, 0, 0.85, 1) end
+    if info and info.rotation and info.rotation.name then
+        GameTooltip:AddLine(info.rotation.name, 0, 1, 0.5, true)
+    end
+
+    if event.completionQuests and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        local complete, available = false, true
+        for _, questID in ipairs(event.completionQuests) do
+            local flag = C_QuestLog.IsQuestFlaggedCompleted(questID)
+            if not addon:Accessible(flag) or type(flag) ~= "boolean" then available = false; break end
+            if flag then complete = true end
+        end
+        if available then
+            GameTooltip:AddLine(complete and "Reward quest: completed" or "Reward quest: not completed",
+                complete and 0.2 or 1, complete and 1 or 0.25, 0.2)
+        end
+    end
+    for _, achievementID in ipairs(event.achievements or {}) do
+        if GetAchievementInfo then
+            local _, name, _, completed = GetAchievementInfo(achievementID)
+            if name then
+                GameTooltip:AddLine(name .. (completed and ": completed" or ": not completed"),
+                    completed and 0.2 or 1, completed and 1 or 0.25, 0.2, true)
+            end
+        end
+    end
+    local timing = addon:GetTimingText(info, event)
+    if timing then GameTooltip:AddLine(timing, 0.7, 0.7, 0.7) end
+    if row.isActive and info and info.endTime and info.endTime > GetServerTime() then
+        GameTooltip:AddLine("Ends in " .. FormatTime(info.endTime - GetServerTime()), 0.7, 0.7, 0.7)
+    end
+    if info and info.nextStart and info.nextStart > GetServerTime() then
+        GameTooltip:AddLine(addon:GetNextTimerLabel(event) .. FormatTime(math.max(0, info.nextStart - GetServerTime())),
+            0.7, 0.7, 0.7)
+    elseif info and not row.isActive and info.startTime then
+        GameTooltip:AddLine(addon:GetNextTimerLabel(event) .. FormatTime(math.max(0, info.startTime - GetServerTime())),
+            0.7, 0.7, 0.7)
+    end
+
+    local snapshots = EventNotifierDB and EventNotifierDB.activityCompletion
+    local names = {}
+    if type(snapshots) == "table" then
+        for character, snapshot in pairs(snapshots) do
+            if type(snapshot) == "table" and type(snapshot.events) == "table"
+                and type(snapshot.events[event.key]) == "table" then names[#names + 1] = character end
+        end
+    end
+    table.sort(names)
+    if #names > 0 and IsShiftKeyDown and IsShiftKeyDown() then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Characters (last observed)", 1, 0.82, 0)
+        for _, character in ipairs(names) do
+            local state = snapshots[character].events[event.key]
+            local when = type(state.seen) == "number" and date("%Y-%m-%d", state.seen) or "unknown date"
+            GameTooltip:AddLine(character .. ": " .. (state.completed and "completed" or "not completed")
+                .. " (" .. when .. ")", 0.8, 0.8, 0.8, true)
+        end
+    end
+
+    local left = CreateAtlasMarkup and CreateAtlasMarkup("NPE_LeftClick", 16, 16) or "Left-click"
+    local right = CreateAtlasMarkup and CreateAtlasMarkup("NPE_RightClick", 16, 16) or "Right-click"
+    GameTooltip:AddLine(" ")
+    if point then GameTooltip:AddLine(left .. "  Set waypoint", 1, 0.82, 0) end
+    if addon:HasEventRewards(event.key) then GameTooltip:AddLine(right .. "  Show rewards", 1, 0.82, 0) end
+    GameTooltip:AddLine("Shift + " .. right .. (EventNotifierDB.perCharacterEnabled == false
+        and "  Untrack for all characters" or "  Untrack for this character"), 1, 0.82, 0)
+    if #names > 0 and not (IsShiftKeyDown and IsShiftKeyDown()) then
+        GameTooltip:AddLine("Shift  Character progress", 1, 0.82, 0)
+    end
+    GameTooltip:Show()
+end
+
 local function MakeRow(index)
     local row = CreateFrame("Button", nil, content)
-    row:SetSize(238, 24)
-    row:SetPoint("TOPLEFT", 0, -(index - 1) * 25)
+    row:SetSize(entryWidth, entryHeight)
     row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(20, 20)
-    row.icon:SetPoint("LEFT")
-    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.name:SetPoint("LEFT", row.icon, "RIGHT", 5, 0)
-    row.name:SetSize(132, 20)
-    row.name:SetJustifyH("LEFT")
-    row.name:SetWordWrap(false)
+    row.icon:SetSize(36, 36)
+    row.icon:SetPoint("TOP", 0, 0)
+    row.activeLabel = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    row.activeLabel:SetPoint("CENTER", row.icon, "CENTER")
+    row.activeLabel:SetFont(STANDARD_TEXT_FONT, 9, "OUTLINE")
+    row.activeLabel:SetText("ACTIVE")
+    row.activeLabel:SetTextColor(1, 1, 1)
+    row.activeLabel:Hide()
     row.time = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    row.time:SetPoint("RIGHT", -2, 0)
+    row.time:SetPoint("TOP", row.icon, "BOTTOM", 0, 1)
+    row.time:SetWidth(entryWidth)
+    row.time:SetJustifyH("CENTER")
+    row.time:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+    row.time:SetWordWrap(false)
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     row:SetScript("OnEnter", function(self)
-        if not self.event then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(self.event.name)
-        if self.info and self.info.rotation then GameTooltip:AddLine(self.info.rotation.name, 1, 0.82, 0, true) end
-        if self.event.key == "grandHunts" then GameTooltip:AddLine("The two-hour timer is for the zone rotation; individual hunts progress separately.", 0.8, 0.8, 0.8, true) end
-        if self.event.key == "dreamsurge" then GameTooltip:AddLine("The 30-minute cycle is for major portals, not the weekly zone rotation.", 0.8, 0.8, 0.8, true) end
-        if self.info then
-            GameTooltip:AddLine(self.info.estimated and "Estimated schedule; actual timing may vary." or "Live or calendar timing when available.", 1, 1, 1, true)
-        else
-            GameTooltip:AddLine("No timing data is currently available.", 1, 1, 1, true)
-        end
-        if self.event.completionQuests and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
-            local complete = false
-            for _, questID in ipairs(self.event.completionQuests) do
-                if C_QuestLog.IsQuestFlaggedCompleted(questID) then complete = true; break end
-            end
-            GameTooltip:AddLine(complete and "A tracked reward quest is completed on this character."
-                or "No tracked reward quest is completed on this character.", 0.8, 0.8, 0.8, true)
-            GameTooltip:AddLine("Quest flag reset behavior can vary; this does not suppress notifications.", 0.7, 0.7, 0.7, true)
-            local snapshots = EventNotifierDB and EventNotifierDB.activityCompletion
-            if type(snapshots) == "table" then
-                local names = {}
-                for character, snapshot in pairs(snapshots) do
-                    if type(snapshot) == "table" and type(snapshot.events) == "table"
-                        and type(snapshot.events[self.event.key]) == "table" then names[#names + 1] = character end
-                end
-                table.sort(names)
-                if #names > 0 then GameTooltip:AddLine("Observed character quest flags (may be stale):", 1, 0.82, 0, true) end
-                for _, character in ipairs(names) do
-                    local state = snapshots[character].events[self.event.key]
-                    local when = type(state.seen) == "number" and date("%Y-%m-%d", state.seen) or "unknown date"
-                    GameTooltip:AddLine(character .. ": " .. (state.completed and "completed" or "not completed") .. " (" .. when .. ")", 0.8, 0.8, 0.8, true)
-                end
-            end
-        end
-        for _, achievementID in ipairs(self.event.achievements or {}) do
-            if GetAchievementInfo then
-                local _, name, _, completed = GetAchievementInfo(achievementID)
-                if name then GameTooltip:AddLine(name .. (completed and " - completed" or " - incomplete"), 0.8, 0.8, 0.8, true) end
-            end
-        end
-        GameTooltip:AddLine("Left-click to set an available waypoint.", 1, 0.82, 0, true)
-        GameTooltip:Show()
+        ShowEventTooltip(self)
+        self:RegisterEvent("MODIFIER_STATE_CHANGED")
     end)
-    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    row:SetScript("OnClick", function(self)
-        if self.event and not moving then
-            local info = self.info or {}
-            addon:SetNotificationWaypoint({ eventKey = self.event.key, areaPoiID = info.areaPoiID,
-                mapID = info.mapID, questID = info.questID, vignetteGUID = info.vignetteGUID,
-                waypoint = info.waypoint, endTime = info.endTime })
+    row:SetScript("OnEvent", function(self)
+        if GameTooltip:IsOwned(self) then ShowEventTooltip(self) end
+    end)
+    row:SetScript("OnLeave", function(self)
+        self:UnregisterEvent("MODIFIER_STATE_CHANGED")
+        GameTooltip:Hide()
+    end)
+    row:SetScript("OnClick", function(self, button)
+        if not self.event or moving then return end
+        local eventKey, info = self.event.key, WaypointInfo(self)
+        if button == "LeftButton" then
+            addon:SetNotificationWaypoint(info)
+        elseif button == "RightButton" then
+            GameTooltip:Hide()
+            if IsShiftKeyDown and IsShiftKeyDown() then
+                local selections = EventNotifierDB.perCharacterEnabled == false
+                    and EventNotifierDB.selected or EventNotifierCharacterDB.selected
+                selections[eventKey] = false
+                addon:DismissEventNotifications(eventKey)
+                addon:UpdateCountdownHUD()
+                addon:UpdateOptions()
+                addon:QueueRefresh(true)
+            else
+                addon:ShowEventRewards(eventKey)
+            end
         end
     end)
     return row
@@ -205,28 +290,45 @@ function addon:UpdateCountdownHUD()
     local active = {}
     for _, entry in pairs(self.active or {}) do
         local current = active[entry.event.key]
-        if not current or current.estimated and not entry.estimated then active[entry.event.key] = entry end
+        if not current or current.scheduled and not entry.scheduled then active[entry.event.key] = entry end
     end
     local count = 0
+    local perRow = math.max(1, math.min(30, math.floor(tonumber(self.db.countdownHUDIconsPerRow) or 12)))
     for _, event in ipairs(self.events) do
         if self.db.selected[event.key] then
             count = count + 1
             local row = rows[count] or MakeRow(count)
             rows[count] = row
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", ((count - 1) % perRow) * entryWidth, -math.floor((count - 1) / perRow) * entryHeight)
             row.event = event
-            row.info = active[event.key] or (self.hudUpcoming and self.hudUpcoming[event.key])
-            row.isActive = active[event.key] ~= nil
-            row.icon:SetTexture(event.icon)
-            row.name:SetText(event.name)
+            local current, upcoming = active[event.key], self.hudUpcoming and self.hudUpcoming[event.key]
+            row.info = current and current.scheduled and upcoming and upcoming.scheduledWindow and upcoming
+                or current or upcoming
+            row.isActive = current and not current.scheduled
+                or row.info and row.info.cachedActive == true and not row.info.scheduledWindow
+            row.activeLabel:SetShown(row.isActive and true or false)
+            local atlas = eventAtlases[event.key]
+            if atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+                row.icon:SetAtlas(atlas, false)
+            else
+                row.icon:SetTexture(event.icon)
+            end
             row:Show()
         end
     end
     for index = count + 1, #rows do rows[index]:Hide(); rows[index].event = nil end
-    frame:SetSize(250, 32 + math.max(1, math.min(count, 8)) * 25)
-    content:SetHeight(math.max(1, count) * 25)
-    local maximum = math.max(0, content:GetHeight() - scroll:GetHeight())
-    if scroll:GetVerticalScroll() > maximum then scroll:SetVerticalScroll(maximum) end
+    local visibleWidth = math.max(1, math.min(count, perRow)) * entryWidth
+    local visibleHeight = math.max(1, math.ceil(count / perRow)) * entryHeight
+    frame:SetSize(math.max(moving and 130 or 0, visibleWidth + 12), visibleHeight + (moving and 32 or 12))
+    content:SetSize(visibleWidth, visibleHeight)
+    scroll:ClearAllPoints()
+    scroll:SetPoint("TOPLEFT", 6, moving and -26 or -6)
+    scroll:SetPoint("BOTTOMRIGHT", -6, 6)
     frame:EnableMouse(moving)
+    frame:SetBackdropColor(0, 0, 0, moving and 0.6 or 0)
+    frame:SetBackdropBorderColor(0.8, 0.65, 0.25, moving and 0.7 or 0)
+    title:SetShown(moving)
     done:SetShown(moving)
     resize:SetShown(moving)
     frame:Show()
@@ -234,12 +336,37 @@ function addon:UpdateCountdownHUD()
         local now = GetServerTime()
         for index = 1, count do
             local row, info = rows[index], rows[index].info
-            local stamp = info and (row.isActive and info.endTime or info.startTime)
-            local prefix = info and info.estimated and "~" or ""
-            if stamp and stamp > now then row.time:SetText(prefix .. FormatTime(stamp - now))
-            elseif row.isActive then row.time:SetText("Active")
-            else row.time:SetText("No timer") end
-            row.time:SetTextColor(row.isActive and 0.3 or 1, 1, row.isActive and 0.3 or 0.8)
+            local stamp
+            if info then
+                if row.isActive then stamp = info.endTime
+                elseif info.scheduled then stamp = info.nextStart or info.startTime
+                else stamp = info.startTime end
+            end
+            if stamp and stamp > now then
+                local remaining = stamp - now
+                row.time:SetText(FormatTime(remaining))
+                local cycle = info.cycle or row.event.interval
+                -- Calendar events have a known active window, even when their
+                -- recurrence is irregular (for example, Timewalking).
+                if row.isActive and info.calendar and type(info.startTime) == "number"
+                    and type(info.endTime) == "number" and info.endTime > info.startTime then
+                    cycle = info.endTime - info.startTime
+                end
+                if type(cycle) == "number" and cycle > 0 and remaining < cycle * 0.1 then
+                    row.time:SetTextColor(1, 0.1, 0.1)
+                elseif type(cycle) == "number" and cycle > 0 and remaining < cycle * 0.2 then
+                    row.time:SetTextColor(1, 0.5, 0)
+                elseif type(cycle) == "number" and cycle > 0 and remaining < cycle * 0.3 then
+                    row.time:SetTextColor(1, 1, 0)
+                else
+                    row.time:SetTextColor(0.1, 1, 0.1)
+                end
+            elseif row.isActive then
+                row.time:SetText("")
+            else
+                row.time:SetText("No timer")
+                row.time:SetTextColor(0.75, 0.75, 0.75)
+            end
         end
     end
     Tick()

@@ -70,15 +70,23 @@ local function RefreshText(card)
     card.title:SetText((info.upcoming and "Upcoming: " or "") .. info.title)
     card.timestamp:SetText(Timestamp(info.startTime or info.created))
     local now = GetServerTime()
+    local event = info.eventKey and addon.eventsByKey[info.eventKey]
     local text = info.statusText or info.zone or "Available now"
     if info.upcoming and info.startTime then
         text = info.startTime > now and ("Starts in " .. Duration(info.startTime - now)) or "Active now"
+    elseif info.nextStart and info.nextStart > now and event and event.schedule
+        and event.schedule.kind and event.schedule.kind ~= "rotation" then
+        text = addon:GetNextTimerLabel(event) .. Duration(info.nextStart - now)
     elseif info.endTime then
         if info.objectivePhase then
             text = info.endTime > now and ("Boss phase in " .. Duration(info.endTime - now)) or "Check boss marker"
+        elseif event and event.schedule and event.schedule.kind == "rotation" then
+            text = info.endTime > now and ("Next rotation in " .. Duration(info.endTime - now)) or "Check current rotation"
         else
             text = info.endTime > now and ("Ends in " .. Duration(info.endTime - now)) or "Event ended"
         end
+    elseif info.nextStart and info.nextStart > now then
+        text = (event and addon:GetNextTimerLabel(event) or "Next start in ") .. Duration(info.nextStart - now)
     end
     card.details:SetText(text)
 end
@@ -109,6 +117,8 @@ local function CreateCard(isPreview)
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
             GameTooltip:SetText(self.info.title)
             local event = self.info.eventKey and addon.eventsByKey[self.info.eventKey]
+            local timing = addon:GetTimingText(self.info, event)
+            if timing then GameTooltip:AddLine(timing, 0.7, 0.7, 0.7) end
             if event and event.location then GameTooltip:AddLine(event.location, 1, 1, 1, true) end
             if addon:HasEventRewards(self.info.eventKey) then
                 GameTooltip:AddLine("Click the gift icon to view rewards.", 1, 0.82, 0)
@@ -407,6 +417,14 @@ end
 
 function addon:ShowNotification(info)
     EnsureHolder()
+    if info.notificationKey and not info.isTest then
+        for _, card in ipairs(cards) do
+            if card.info and not card.info.isTest and card.info.notificationKey == info.notificationKey then return false end
+        end
+        for _, queued in ipairs(pending) do
+            if not queued.isTest and queued.notificationKey == info.notificationKey then return false end
+        end
+    end
     if info.redundant then
         for _, card in ipairs(cards) do
             if card.info and card.info.eventKey == info.eventKey then return end
@@ -421,6 +439,27 @@ function addon:ShowNotification(info)
     if #pending >= 50 then table.remove(pending, 1) end
     pending[#pending + 1] = copy
     FillCards()
+    return true
+end
+
+function addon:UpdateOccurrenceNotification(entry)
+    local function UpdateInfo(info)
+        if not info or info.isTest or info.notificationKey ~= entry.notificationKey then return false end
+        for _, key in ipairs({ "startTime", "endTime", "nextStart", "timingSource", "waypoint" }) do
+            if entry[key] ~= nil then info[key] = entry[key] end
+        end
+        if not entry.scheduled then
+            info.title = entry.poi and entry.poi.name or entry.event.name
+            info.statusText, info.scheduled = nil, nil
+            info.areaPoiID, info.questID, info.vignetteGUID = entry.areaPoiID, entry.questID, entry.vignetteGUID
+            info.mapID = entry.mapID or info.mapID
+        end
+        return true
+    end
+    for _, card in ipairs(cards) do
+        if UpdateInfo(card.info) then RefreshText(card) end
+    end
+    for _, info in ipairs(pending) do UpdateInfo(info) end
 end
 
 function addon:DismissEventNotifications(eventKey)
@@ -468,7 +507,8 @@ function addon:ToggleNotificationMove()
             { event = { name = "Holiday activity (Preview)", icon = "Interface\\Icons\\INV_Misc_PocketWatch_01",
                 category = "holidays" } },
             { event = self.timewalkingEvent },
-            { event = self.eventsByKey.legendsOfTheHaranir },
+            { event = { name = "Weekly reminder (Preview)", icon = "Interface\\Icons\\INV_Misc_Book_09",
+                reminder = "weekly" } },
         }
         for index, preview in ipairs(previews) do
             local event = samples[index].event

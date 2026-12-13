@@ -108,7 +108,7 @@ for _, x in ipairs({
     Add("timeRift", Item(x[1],x[2],"Cosmetics",x[3], "Timeline vendor appearance; check the vendor for requirements and price."))
 end
 
-Catalog("dragonflightRares", "Different rares have different drops; the timer is a rotation estimate.",
+Catalog("dragonflightRares", "Different rares have different drops; a scheduled spawn does not establish that the rare is still alive.",
     "Individual Dragon Isles rares can drop equipment, crafting recipes and other rewards; loot depends on the named rare.",
     "Find and defeat the rare shown in the rotation. Its spawn and loot are not guaranteed by the timer.")
 

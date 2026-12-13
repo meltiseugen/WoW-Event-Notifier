@@ -9,5 +9,6 @@ ignore:
   - .vscode
   - .idea
   - Tests
+  - tests
   - release.ps1
   - docs

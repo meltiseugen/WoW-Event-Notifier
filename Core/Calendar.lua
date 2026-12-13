@@ -1,10 +1,15 @@
 local _, addon = ...
 local windows = {}
 local requestAt = 0
-local dirty, scannedDay, scannedHorizon, scanAt = true, nil, 0, 0
+local dirty, scannedDay, scannedHorizon, scanAt, retries = true, nil, 0, 0, 0
+local cacheLoaded, cacheKey = false, nil
 
-function addon:InvalidateCalendar()
+function addon:InvalidateCalendar(force)
+    -- Calendar notifications can also be emitted while navigating its months.
+    -- Keep a fresh saved scan until it is due for refresh unless explicitly forced.
+    if not force and cacheLoaded and GetServerTime() < scanAt then return end
     dirty = true
+    retries = 0
 end
 
 local function Accessible(value)
@@ -73,71 +78,92 @@ function addon:GetReminderDay()
     end
 end
 
-local function ReadDay(current)
-    local viewed = C_Calendar.GetMonthInfo(0)
-    if not Accessible(viewed) or not viewed or not Accessible(viewed.year) or not Accessible(viewed.month)
-        or type(viewed.year) ~= "number" or type(viewed.month) ~= "number" then
-        return nil
-    end
-    -- Calendar offsets are relative to its viewed month, which the user may
-    -- have changed. Read today without changing that view or opening its UI.
-    local offset = (current.year - viewed.year) * 12 + current.month - viewed.month
+local function ReadDay(current, offset)
     local count = C_Calendar.GetNumDayEvents(offset, current.monthDay)
     if not Accessible(count) or type(count) ~= "number" then
         return nil
     end
-    local result = {}
+    local result, complete = {}, true
     for index = 1, count do
         local info = C_Calendar.GetDayEvent(offset, current.monthDay, index)
         if not info or not Accessible(info.calendarType) then
-            return nil -- Keep known windows while calendar data is unavailable/restricted.
-        end
-        if info.calendarType == "HOLIDAY" then
+            complete = false
+        elseif info.calendarType == "HOLIDAY" then
             if not Accessible(info.eventID) then
-                return nil
-            end
-            local event = MatchCalendarEvent(info)
-            if event then
-                local startTime = CalendarSeconds(info.startTime)
-                local endTime = CalendarSeconds(info.endTime)
-                if not startTime or not endTime then return nil end
-                result[#result + 1] = {
-                    eventKey = event.key,
-                    title = Accessible(info.title) and info.title or event.name,
-                    icon = Accessible(info.iconTexture) and info.iconTexture or event.icon,
-                    startTime = startTime,
-                    endTime = endTime,
-                    key = tostring(info.eventID) .. ":" .. tostring(startTime),
-                }
+                complete = false
+            else
+                local event = MatchCalendarEvent(info)
+                if event then
+                    local startTime = CalendarSeconds(info.startTime)
+                    local endTime = CalendarSeconds(info.endTime)
+                    if (not startTime or not endTime) and C_Calendar.GetHolidayInfo then
+                        local details = C_Calendar.GetHolidayInfo(offset, current.monthDay, index)
+                        if Accessible(details) and type(details) == "table" then
+                            startTime = startTime or CalendarSeconds(details.startTime)
+                            endTime = endTime or CalendarSeconds(details.endTime)
+                        end
+                    end
+                    if startTime and endTime and endTime > startTime then
+                        result[#result + 1] = {
+                            eventKey = event.key,
+                            title = Accessible(info.title) and info.title or event.name,
+                            icon = Accessible(info.iconTexture) and info.iconTexture or event.icon,
+                            startTime = startTime,
+                            endTime = endTime,
+                            key = tostring(info.eventID) .. ":" .. tostring(startTime),
+                        }
+                    else
+                        complete = false
+                    end
+                end
             end
         end
     end
-    return result
+    return result, complete
 end
 
 local function ReadUpcoming(current, horizon)
-    local result, seen = {}, {}
-    for days = 0, horizon do
-        local day = days == 0 and current or C_DateAndTime.AdjustTimeByDays(current, days)
-        if not CalendarSeconds(day) then return nil end
-        local entries = ReadDay(day)
-        if not entries then return nil end
-        for _, entry in ipairs(entries) do
-            -- Multi-day entries and numbered/generic anniversary listings may
-            -- advertise the same occurrence on every scanned day.
-            local key = entry.eventKey .. ":" .. entry.startTime
-            if not seen[key] then result[#result + 1] = entry; seen[key] = true end
-        end
+    local result, seen, complete = {}, {}, true
+    local viewed = C_Calendar.GetMonthInfo(0)
+    if not Accessible(viewed) or not viewed or not Accessible(viewed.year) or not Accessible(viewed.month)
+        or type(viewed.year) ~= "number" or type(viewed.month) ~= "number" then
+        return result, false
     end
+    local originalMonth, originalYear = viewed.month, viewed.year
+    local navigate = type(C_Calendar.SetAbsMonth) == "function"
+    local selectedMonth, selectedYear = originalMonth, originalYear
+    local ok = pcall(function()
+        for days = 0, horizon do
+            local day = days == 0 and current or C_DateAndTime.AdjustTimeByDays(current, days)
+            if not CalendarSeconds(day) then complete = false; break end
+            if navigate and (day.month ~= selectedMonth or day.year ~= selectedYear) then
+                C_Calendar.SetAbsMonth(day.month, day.year)
+                selectedMonth, selectedYear = day.month, day.year
+            end
+            local offset = navigate and 0 or (day.year - originalYear) * 12 + day.month - originalMonth
+            local entries, dayComplete = ReadDay(day, offset)
+            if not entries then complete = false; break end
+            if not dayComplete then complete = false end
+            for _, entry in ipairs(entries) do
+                -- Multi-day entries may advertise the same occurrence on every scanned day.
+                local key = entry.eventKey .. ":" .. entry.startTime
+                if not seen[key] then result[#result + 1] = entry; seen[key] = true end
+            end
+        end
+    end)
+    if navigate then
+        if not pcall(C_Calendar.SetAbsMonth, originalMonth, originalYear) then complete = false end
+    end
+    if not ok then complete = false end
     table.sort(result, function(a, b)
         if a.startTime ~= b.startTime then return a.startTime < b.startTime end
         return a.eventKey < b.eventKey
     end)
-    return result
+    return result, complete
 end
 
 function addon:GetCalendarActivities(now)
-    local selected, horizon = false, 1
+    local selected, horizon = false, self.db.countdownHUDEnabled and 365 or 1
     for _, event in ipairs(self.events) do
         if event.calendar and self.db.selected[event.key] then
             selected = true
@@ -146,12 +172,8 @@ function addon:GetCalendarActivities(now)
             end
         end
     end
-    if not selected or not C_Calendar or not C_DateAndTime then
+    if not selected or not C_DateAndTime then
         return {}, nil, {}
-    end
-    if not InCombatLockdown() and now >= requestAt then
-        requestAt = now + 6 * 3600
-        C_Calendar.OpenCalendar() -- Request data; this does not show CalendarFrame.
     end
     local current = C_DateAndTime.GetCurrentCalendarTime()
     local currentSeconds = CalendarSeconds(current)
@@ -159,17 +181,66 @@ function addon:GetCalendarActivities(now)
         return {}, nil, {}
     end
     local day = math.floor(currentSeconds / 86400)
-    if not InCombatLockdown() and (horizon == 1 or dirty or day ~= scannedDay
-        or horizon ~= scannedHorizon or now >= scanAt) then
-        local entries = ReadUpcoming(current, horizon)
-        if entries then
-            windows = entries
-            dirty, scannedDay, scannedHorizon, scanAt = false, day, horizon, now + 6 * 3600
+    if not cacheLoaded then
+        cacheLoaded = true
+        local region = GetCurrentRegion and GetCurrentRegion()
+        local realm = GetRealmName and GetRealmName()
+        if type(region) == "number" and type(realm) == "string" and realm ~= "" then
+            cacheKey = region .. ":" .. realm
+            local cache = type(EventNotifierDB.calendarCache) == "table" and EventNotifierDB.calendarCache[cacheKey]
+            if type(cache) == "table" and cache.version == 1 and type(cache.windows) == "table"
+                and type(cache.refreshAt) == "number" and type(cache.horizon) == "number" then
+                for _, entry in ipairs(cache.windows) do
+                    if type(entry) == "table" and self.eventsByKey[entry.eventKey]
+                        and type(entry.startTime) == "number" and type(entry.endTime) == "number"
+                        and entry.endTime > currentSeconds and entry.endTime > entry.startTime then
+                        windows[#windows + 1] = entry
+                    end
+                end
+                if #windows > 0 then
+                    scannedDay, scannedHorizon, scanAt = day, cache.horizon, cache.refreshAt
+                    dirty = now >= scanAt
+                end
+            end
+        end
+    end
+    if C_Calendar and not InCombatLockdown() and (dirty or horizon > scannedHorizon or now >= scanAt) then
+        if horizon > scannedHorizon then retries = 0 end
+        if now >= requestAt then
+            requestAt = now + 6 * 3600
+            C_Calendar.OpenCalendar() -- Request data; this does not show CalendarFrame.
+        end
+        local entries, complete = ReadUpcoming(current, horizon)
+        -- The calendar request can initially return an empty result before its
+        -- data arrives; retry briefly even if all day reads appeared successful.
+        if #entries == 0 then complete = false end
+        if not complete then
+            local seen = {}
+            for _, entry in ipairs(entries) do seen[entry.eventKey .. ":" .. entry.startTime] = true end
+            for _, entry in ipairs(windows) do
+                local key = entry.eventKey .. ":" .. entry.startTime
+                if entry.endTime > currentSeconds and not seen[key] then
+                    entries[#entries + 1] = entry
+                end
+            end
+            table.sort(entries, function(a, b)
+                if a.startTime ~= b.startTime then return a.startTime < b.startTime end
+                return a.eventKey < b.eventKey
+            end)
+        end
+        windows = entries
+        if complete then retries = 0 else retries = retries + 1 end
+        dirty, scannedDay, scannedHorizon = false, day, horizon
+        scanAt = now + (not complete and retries <= 3 and 30 or complete and 86400 or 6 * 3600)
+        if cacheKey and #windows > 0 then
+            EventNotifierDB.calendarCache = type(EventNotifierDB.calendarCache) == "table" and EventNotifierDB.calendarCache or {}
+            EventNotifierDB.calendarCache[cacheKey] = { version = 1, horizon = horizon, refreshAt = scanAt, windows = windows }
         end
     end
 
     local minuteNow = now - now % 60
     local nextChange = minuteNow + 86400 - current.hour * 3600 - current.minute * 60
+    if scanAt > now then nextChange = math.min(nextChange, scanAt) end
     local active = {}
     local upcoming, upcomingByEvent = {}, {}
     for _, window in ipairs(windows) do
@@ -180,6 +251,7 @@ function addon:GetCalendarActivities(now)
             nextChange = math.min(nextChange, startTime)
             if not upcomingByEvent[event.key] then
                 local entry = { title = window.title, key = window.key, event = event, icon = window.icon,
+                    calendar = true,
                     startTime = startTime, endTime = endTime,
                     daysUntil = math.floor(window.startTime / 86400) - day,
                     occurrenceKey = event.key .. ":" .. window.startTime }
@@ -211,9 +283,9 @@ function addon:NotifyUpcomingHolidays(now, upcoming, active, repeatDaily)
         local lead = event.earlyReminderDays and self:GetEarlyReminderValues(event)[1]
         if lead and self.db.selected[event.key] and not active[event.key]
             and entry.startTime > now and entry.daysUntil >= 0 and entry.daysUntil <= lead then
-            local saved = self.db.calendarEarlyNotified[event.key]
+            local saved = EventNotifierCharacterDB.calendarEarlyNotified[event.key]
             if not repeated[event.key]
-                and (repeatDaily or not (entry.daysUntil == 0 and self.db.dailyNotified[event.key] == today))
+                and (repeatDaily or not (entry.daysUntil == 0 and self:GetDailyReminderHistory(event.key)[event.key] == today))
                 and (repeatDaily or not saved or saved.day ~= today or saved.occurrence ~= entry.occurrenceKey) then
                 local when = entry.daysUntil == 0 and "today"
                     or ("in " .. entry.daysUntil .. (entry.daysUntil == 1 and " day" or " days"))
@@ -223,10 +295,10 @@ function addon:NotifyUpcomingHolidays(now, upcoming, active, repeatDaily)
                     group = "daily", reminder = "daily", calendar = true,
                     redundant = repeatDaily and saved and saved.day == today and saved.occurrence == entry.occurrenceKey,
                 })
-                self.db.calendarEarlyNotified[event.key] = { day = today, occurrence = entry.occurrenceKey }
+                EventNotifierCharacterDB.calendarEarlyNotified[event.key] = { day = today, occurrence = entry.occurrenceKey }
                 repeated[event.key] = true
                 -- The start-day advance notice is that day's holiday reminder.
-                if entry.daysUntil == 0 then self.db.dailyNotified[event.key] = today end
+                if entry.daysUntil == 0 then self:GetDailyReminderHistory(event.key)[event.key] = today end
             end
         end
     end

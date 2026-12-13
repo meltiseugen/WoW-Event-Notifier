@@ -132,13 +132,13 @@ local function RewardTooltip(row)
     GameTooltip:Show()
 end
 
-local function Label(parent, template, x, y, width)
+local function Label(parent, template, x, y, width, multiline)
     local label = parent:CreateFontString(nil, "OVERLAY", template)
     label:SetPoint("TOPLEFT", x, y)
     label:SetWidth(width)
     label:SetJustifyH("LEFT")
-    label:SetWordWrap(false)
-    label:SetMaxLines(1)
+    label:SetWordWrap(multiline == true)
+    if not multiline then label:SetMaxLines(1) end
     return label
 end
 
@@ -286,7 +286,7 @@ function addon:ShowEventRewards(eventKey, variantKey)
         window:SetScript("OnDragStop", window.StopMovingOrSizing)
         table.insert(UISpecialFrames, "EventNotifierRewards")
         window.summary = Label(window, "GameFontNormalSmall", 16, -38, 428)
-        window.hint = Label(window, "GameFontHighlightSmall", 16, -57, 428)
+        window.hint = Label(window, "GameFontHighlightSmall", 16, -57, 428, true)
 
         window.variantDropdown = CreateFrame("DropdownButton", nil, window, "WowStyle1DropdownTemplate")
         window.variantDropdown:SetPoint("TOPLEFT", 16, -78)
@@ -328,7 +328,7 @@ function addon:ShowEventRewards(eventKey, variantKey)
         for _, event in ipairs({ "NEW_MOUNT_ADDED", "PET_JOURNAL_LIST_UPDATE", "TOYS_UPDATED",
             "HOUSING_STORAGE_UPDATED", "HOUSING_STORAGE_ENTRY_UPDATED", "CURRENCY_DISPLAY_UPDATE",
             "HOUSING_CATALOG_CATEGORY_UPDATED", "HOUSING_CATALOG_SUBCATEGORY_UPDATED",
-            "TRANSMOG_COLLECTION_UPDATED", "TRANSMOG_SETS_UPDATE",
+            "TRANSMOG_COLLECTION_UPDATED",
             "BAG_UPDATE_DELAYED", "PLAYER_MONEY",
             "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }) do
             window:RegisterEvent(event)
@@ -350,9 +350,6 @@ function addon:ShowEventRewards(eventKey, variantKey)
         window.emptyText:SetShown(#catalog.items == 0 and benefitCount == 0)
         window.emptyText:SetText(catalog.emptyText or "No permanent collectible rewards have been verified for this event.")
         window.scroll:SetVerticalScroll(0)
-        window.scroll:ClearAllPoints()
-        window.scroll:SetPoint("TOPLEFT", 16, root.variants and -116 or -82)
-        window.scroll:SetPoint("BOTTOMRIGHT", -34, 100)
         window.variantDropdown:SetShown(root.variants ~= nil)
         if root.variants then
             window.variantDropdown:SetupMenu(function(_, menu)
@@ -438,6 +435,12 @@ function addon:ShowEventRewards(eventKey, variantKey)
     requestedItems, visibleItems = {}, {}
     window:Show()
     window:Raise()
+    local hintExtraHeight = math.max(0, (window.hint:GetStringHeight() or 0) - 14)
+    window.variantDropdown:ClearAllPoints()
+    window.variantDropdown:SetPoint("TOPLEFT", 16, -78 - hintExtraHeight)
+    window.scroll:ClearAllPoints()
+    window.scroll:SetPoint("TOPLEFT", 16, (root.variants and -116 or -82) - hintExtraHeight)
+    window.scroll:SetPoint("BOTTOMRIGHT", -34, 100)
     self:UpdateEventRewards()
     return true
 end

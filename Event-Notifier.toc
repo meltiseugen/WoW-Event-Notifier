@@ -15,8 +15,11 @@ Data\Holidays.lua
 Data\LegacyRotations.lua
 Data\LegacyEvents.lua
 Data\Events.lua
+Data\Timing.lua
 Core\Calendar.lua
 Core\Waypoints.lua
+Core\Timing.lua
+Core\Occurrences.lua
 Core\Activities.lua
 UI\Notifications.lua
 UI\CountdownHUD.lua
