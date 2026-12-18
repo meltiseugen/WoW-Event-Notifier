@@ -11,6 +11,14 @@ local worldEntered = false
 local reminderDay
 local manualReplay
 local nextRedundantReminder
+local queuedTimer, queuedFor, lastRefresh = nil, nil, -math.huge
+local mapActivities, mapActivitiesDirty = {}, true
+-- Quest/POI/vignette events can arrive continuously while playing. Merge them
+-- at a bounded rate; scheduled boundaries and explicit actions stay immediate.
+local backgroundEvents = {
+    AREA_POIS_UPDATED = true, QUEST_LOG_UPDATE = true,
+    TASK_PROGRESS_UPDATE = true, VIGNETTES_UPDATED = true,
+}
 
 local settingKeys = { redundantReminders = true, redundantInterval = true, notificationDuration = true,
     notificationScale = true, notificationPosition = true, countdownHUDEnabled = true, countdownHUDPosition = true,
@@ -140,6 +148,7 @@ local function ReadSchedule(now)
     if not C_EventScheduler or InCombatLockdown() then
         return
     end
+    if not next(addon:GetSelectedScanMaps()) then return end
     if not readRequested and now < nextRead then
         return
     end
@@ -164,6 +173,10 @@ function addon:Refresh()
     if not ready then
         return
     end
+    if queuedTimer then queuedTimer:Cancel(); queuedTimer = nil end
+    queuedFor = nil
+    queued = false
+    lastRefresh = GetTime()
     local now = GetServerTime()
     if manualReplay and now > manualReplay.expires then manualReplay = nil end
     local today = self:GetReminderDay()
@@ -228,7 +241,7 @@ function addon:Refresh()
     end
 
     local function Consider(id, poi, startTime, endTime, mapID)
-        local event = self:MatchEvent(id, poi, mapID)
+        local event = self:MatchEvent(id, poi, mapID, true)
         if not event or (poi and (not self:Accessible(poi.isLocked) or poi.isLocked)) then
             if event then blockedEvents[event.key] = true end
             return
@@ -253,6 +266,8 @@ function addon:Refresh()
 
     local poiCache = {}
     local function CachedPOI(id)
+        local known = self:MatchEvent(id)
+        if known and not self.db.selected[known.key] then return end
         if poiCache[id] == nil then
             poiCache[id] = GetPOI(id, self:GetEventMap(id)) or false
         end
@@ -263,7 +278,7 @@ function addon:Refresh()
         local id = info.areaPoiID
         local mapID = self:GetEventMap(id)
         local poi = CachedPOI(id)
-        local event = self:MatchEvent(id, poi, mapID)
+        local event = self:MatchEvent(id, poi, mapID, true)
         if event and self.db.selected[event.key] then
             -- Even an expired/future scheduled marker must not be promoted to
             -- active by a stale map marker between scheduler updates.
@@ -291,8 +306,9 @@ function addon:Refresh()
         end
     end
 
-    local function ConsiderLive(id, poi, mapID)
-        local event = self:MatchEvent(id, poi, mapID)
+    local function ConsiderLive(id, poi, mapID, observedEnd)
+        if observedEnd and observedEnd <= now then return end
+        local event = self:MatchEvent(id, poi, mapID, true)
         if not event or not self.db.selected[event.key] then
             return
         end
@@ -305,6 +321,7 @@ function addon:Refresh()
         if seconds and seconds > 0 then
             endTime = now + seconds
         end
+        if observedEnd then endTime = math.min(endTime or observedEnd, observedEnd) end
         if not seconds or seconds > 0 then
             Consider(id, poi, nil, endTime, mapID)
             if endTime then
@@ -321,21 +338,29 @@ function addon:Refresh()
 
     -- Event POIs have a separate API from ordinary area POIs. Inspect both;
     -- markers advertised in advance must not become active alerts.
-    for _, mapID in ipairs(self.mapIDs) do
-        local ids = {}
-        for _, id in ipairs(C_AreaPoiInfo.GetEventsForMap(mapID) or {}) do
-            ids[id] = true
-        end
-        for _, id in ipairs(C_AreaPoiInfo.GetAreaPOIForMap(mapID) or {}) do
-            ids[id] = true
-        end
-        for id in pairs(ids) do
-            local poi = GetPOI(id, mapID)
-            if poi and poi.isCurrentEvent then
-                ConsiderLive(id, poi, mapID)
+    if mapActivitiesDirty then
+        -- Reuse observations on quest/calendar/scheduler-only updates. Expiry
+        -- is still checked below; a cached marker cannot extend an event timer.
+        mapActivitiesDirty = false
+        mapActivities = {}
+        for mapID in pairs(self:GetSelectedScanMaps()) do
+            local ids = {}
+            for _, id in ipairs(C_AreaPoiInfo.GetEventsForMap(mapID) or {}) do ids[id] = true end
+            for _, id in ipairs(C_AreaPoiInfo.GetAreaPOIForMap(mapID) or {}) do ids[id] = true end
+            for id in pairs(ids) do
+                local known = self:MatchEvent(id)
+                if not known or self.db.selected[known.key] then
+                    local poi = GetPOI(id, mapID)
+                    if poi and poi.isCurrentEvent and self:MatchEvent(id, poi, mapID, true) then
+                        local seconds = C_AreaPoiInfo.GetAreaPOISecondsLeft(id)
+                        mapActivities[#mapActivities + 1] = { id = id, poi = poi, mapID = mapID,
+                            endTime = seconds and now + math.max(0, seconds) }
+                    end
+                end
             end
         end
     end
+    for _, entry in ipairs(mapActivities) do ConsiderLive(entry.id, entry.poi, entry.mapID, entry.endTime) end
 
     self:AddVisitReminders(active, now, manualReplay ~= nil)
     local taskChange = self:ReadActivityTasks(now, active)
@@ -556,15 +581,29 @@ function addon:ShowActiveEvents()
     self:QueueRefresh(true)
 end
 
-function addon:QueueRefresh(requestRead)
+function addon:QueueRefresh(requestRead, sourceEvent)
+    -- Calls from settings/manual replay invalidate all live observations.
+    if not sourceEvent or sourceEvent == "AREA_POIS_UPDATED"
+        or sourceEvent == "PLAYER_ENTERING_WORLD" or sourceEvent == "PLAYER_REGEN_ENABLED" then
+        mapActivitiesDirty = true
+    end
+    if self.InvalidateActivitySources then self:InvalidateActivitySources(sourceEvent) end
     if requestRead then
         readRequested = true
     end
-    if queued or not ready then
-        return
+    if not ready then return end
+    local background = backgroundEvents[sourceEvent]
+    if queued then
+        if background or queuedFor <= GetTime() + 0.2 then return end
+        -- A background burst must not hold up a turn-in, settings or replay.
+        if queuedTimer then queuedTimer:Cancel() end
     end
     queued = true
-    C_Timer.After(0.2, function()
+    local delay = background and math.max(0.2, lastRefresh + 5 - GetTime()) or 0.2
+    queuedFor = GetTime() + delay
+    queuedTimer = C_Timer.NewTimer(delay, function()
+        queuedTimer = nil
+        queuedFor = nil
         queued = false
         self:Refresh()
     end)
@@ -667,7 +706,7 @@ frame:SetScript("OnEvent", function(_, event, name)
         ready = true
     elseif event == "EVENT_SCHEDULER_UPDATE" then
         if not reading then
-            addon:QueueRefresh(true)
+            addon:QueueRefresh(true, event)
         end
     else
         if event == "CALENDAR_UPDATE_EVENT_LIST" then addon:InvalidateCalendar() end
@@ -678,7 +717,7 @@ frame:SetScript("OnEvent", function(_, event, name)
             worldEntered = true
         end
         ShowInitialSetup()
-        addon:QueueRefresh(event == "PLAYER_ENTERING_WORLD")
+        addon:QueueRefresh(event == "PLAYER_ENTERING_WORLD", event)
     end
 end)
 

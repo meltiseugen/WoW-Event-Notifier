@@ -155,6 +155,42 @@ for _, mapID in ipairs({ 2022, 2023, 2024, 2025, 2085, 2133, 2200, 2248, 2215, 2
 end
 addon.eventsByKey = {}
 
+-- Search scope for moving events without a single authored destination.
+-- These scopes only limit live discovery; they never predict a location.
+local scanMaps = {
+    voidAssaults = { 2395, 2437 }, stormarionAssault = { 2405 },
+    abundance = { 2395, 2437, 2405, 2413 }, curseSurges = { 2512 },
+    dragonflightRares = { 1978, 2022, 2023, 2024, 2025 },
+    dreamsurge = { 1978, 2022, 2023, 2024, 2025 },
+    elementalStorm = { 1978, 2022, 2023, 2024, 2025 },
+    aylaagCamp = { 2023 }, grandHunts = { 1978, 2022, 2023, 2024, 2025 },
+    emeraldFrenzy = { 2200 }, beledarsSpawn = { 2215 },
+    factionAssaults = { 875, 876, 862, 863, 864, 895, 896, 942 },
+    nzothMajor = { 1527, 1530 }, nzothMinor = { 1527, 1530 },
+    covenantAssaults = { 1543 }, legionAssaults = { 619 },
+}
+for _, event in ipairs(addon.events) do
+    if scanMaps[event.key] then
+        event.scanMaps = {}
+        for _, mapID in ipairs(scanMaps[event.key]) do event.scanMaps[mapID] = true end
+    else
+        event.scanMaps = event.maps
+    end
+end
+
+function addon:GetSelectedScanMaps(tasksOnly)
+    local maps = {}
+    for _, event in ipairs(self.events) do
+        if self.db.selected[event.key] and not event.calendar and not event.visitReminder
+            and (not tasksOnly or not event.reminder and #event.patterns > 0) then
+            for _, mapID in ipairs(self.mapIDs) do
+                if not event.scanMaps or event.scanMaps[mapID] then maps[mapID] = true end
+            end
+        end
+    end
+    return maps
+end
+
 function addon:NormalizeEarlyMinutes(value)
     value = tonumber(value)
     if not value or value ~= value then return nil end
@@ -196,18 +232,20 @@ function addon:NormalizeEventText(text)
     return type(text) == "string" and text:lower():gsub("[^%w]", "") or ""
 end
 
-function addon:MatchEvent(id, poi, mapID)
+function addon:MatchEvent(id, poi, mapID, selectedOnly)
     -- Ordinary Abundance entrances are always present; only notify for the harvest.
     if id >= 8415 and id <= 8418 then
         return nil
     end
     if byID[id] then
+        if selectedOnly and not self.db.selected[byID[id].key] then return end
         return byID[id]
     end
     local name = self:NormalizeEventText(poi and poi.name)
     local atlas = self:NormalizeEventText(poi and poi.atlasName)
+    if name == "" and atlas == "" then return end
     for _, event in ipairs(self.events) do
-        if not event.maps or event.maps[mapID] then
+        if (not selectedOnly or self.db.selected[event.key]) and (not event.maps or event.maps[mapID]) then
             for _, pattern in ipairs(event.patterns) do
                 if name:find(pattern, 1, true) or atlas:find(pattern, 1, true) then
                     return event
